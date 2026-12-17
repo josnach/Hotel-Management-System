@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { asyncHandler, HttpError, parse } from '../lib/http';
 import { D, prisma } from '../lib/prisma';
 import { requireRole } from '../middleware/auth';
-import { ACC } from '../services/accounting';
+import { ACC, revenueAccountFor } from '../services/accounting';
 import { bounds, ymd } from '../services/period';
 
 export const reportsExtraRouter = Router();
@@ -326,6 +326,173 @@ reportsExtraRouter.get('/revenue-department', finance, asyncHandler(async (req, 
       events: r2(daily.events),
       total: r2(daily.total),
     })),
+  });
+}));
+
+
+// ───────────── Food & Beverage Report ─────────────
+const FNB_SECTIONS = ['FOOD', 'DRINKS', 'PASTRIES'] as const;
+
+type FnbAgg = {
+  label: string;
+  extra: Record<string, unknown>;
+  quantity: number;
+  sales: number;
+  cost: number;
+  ids: Set<string>;
+};
+
+reportsExtraRouter.get('/fnb', finance, asyncHandler(async (req, res) => {
+  const q = parse(z.object({
+    start: dateOpt,
+    end: dateOpt,
+    salesPointId: z.preprocess(blank, z.string().optional()),
+    section: z.preprocess(blank, z.enum(FNB_SECTIONS).optional()),
+  }), req.query);
+  const r = rangeFrom(q);
+
+  // Only sales points whose sales post to F&B revenue (same rule the POS uses when it posts the journal).
+  // An outlet named "...Other..." posts to Other Revenue and is excluded here.
+  const allPoints = await prisma.salesPoint.findMany({ select: { id: true, name: true, isActive: true } });
+  const fnbPoints = allPoints.filter((p) => revenueAccountFor(p.name) === ACC.FNB_REVENUE);
+  const fnbIds = fnbPoints.map((p) => p.id);
+  if (q.salesPointId && !fnbIds.includes(q.salesPointId)) {
+    throw new HttpError(400, 'That sales point does not post to F&B revenue');
+  }
+  const spFilter = { salesPointId: q.salesPointId ? q.salesPointId : { in: fnbIds } };
+
+  const include = Prisma.validator<Prisma.OrderInclude>()({
+    salesPoint: { select: { id: true, name: true } },
+    staff: { select: { fullName: true, username: true } },
+    items: { include: { item: { include: { category: true } } } },
+  });
+
+  const [orders, voided, ledger] = await Promise.all([
+    prisma.order.findMany({
+      where: {
+        createdAt: { gte: r.start, lt: r.end },
+        paymentStatus: { not: 'VOIDED' },
+        status: { not: 'CANCELLED' },
+        ...spFilter,
+      },
+      include,
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.order.findMany({
+      where: { voidedAt: { gte: r.start, lt: r.end }, ...spFilter },
+      include,
+      orderBy: { voidedAt: 'desc' },
+      take: 200,
+    }),
+    accNet(ACC.FNB_REVENUE, r.start, r.end),
+  ]);
+
+  const salesPoints = fnbPoints
+    .filter((p) => p.isActive)
+    .map(({ id, name }) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const pick = <T extends { item: { category: { section: string } } }>(lines: T[]) =>
+    lines.filter((l) => !q.section || l.item.category.section === q.section);
+
+  const bump = (m: Map<string, FnbAgg>, key: string, label: string, extra: Record<string, unknown>, orderId: string, qty: number, value: number, cost: number) => {
+    const a = m.get(key) ?? { label, extra, quantity: 0, sales: 0, cost: 0, ids: new Set<string>() };
+    a.quantity += qty; a.sales += value; a.cost += cost; a.ids.add(orderId);
+    m.set(key, a);
+  };
+
+  const sections = new Map<string, FnbAgg>(), categories = new Map<string, FnbAgg>(), items = new Map<string, FnbAgg>();
+  const points = new Map<string, FnbAgg>(), staff = new Map<string, FnbAgg>(), methods = new Map<string, FnbAgg>();
+  const days = new Map<string, { date: string; sales: number; orders: Set<string> }>();
+
+  let sales = 0, cost = 0, vat = 0, service = 0, outstanding = 0, qtySold = 0;
+  let compValue = 0, compCost = 0;
+  const orderIds = new Set<string>(), compIds = new Set<string>();
+
+  for (const o of orders) {
+    const lines = pick(o.items);
+    if (!lines.length) continue;
+    const subtotal = n(o.subtotal);
+
+    for (const l of lines) {
+      const value = n(l.unitPrice) * l.quantity;
+      const c = n(l.unitCost) * l.quantity;
+
+      // Complimentary orders keep full item prices but total 0; they are reported separately, not as sales.
+      if (o.isComplimentary) { compValue += value; compCost += c; compIds.add(o.id); continue; }
+
+      // VAT / service charge live on the order, so allocate them by line value (same rule as the item sales summary).
+      const share = subtotal > 0 ? value / subtotal : 0;
+      vat += n(o.vat) * share;
+      service += n(o.serviceCharge) * share;
+      sales += value; cost += c; qtySold += l.quantity;
+      if (o.paymentStatus === 'UNPAID') outstanding += value;
+      orderIds.add(o.id);
+
+      const cat = l.item.category;
+      bump(sections, cat.section, cat.section, { section: cat.section }, o.id, l.quantity, value, c);
+      bump(categories, cat.id, cat.name, { section: cat.section }, o.id, l.quantity, value, c);
+      bump(items, l.itemId, l.item.name, { itemId: l.itemId, code: l.item.code, category: cat.name, section: cat.section }, o.id, l.quantity, value, c);
+      bump(points, o.salesPointId, o.salesPoint.name, { salesPointId: o.salesPointId }, o.id, l.quantity, value, c);
+      bump(staff, o.staffId, userName(o.staff) ?? 'Unknown', {}, o.id, l.quantity, value, c);
+      // Staff-credit orders can carry a normal payment method, so they get their own bucket.
+      const method = o.isStaffCredit ? 'STAFF_CREDIT' : o.paymentMethod;
+      bump(methods, method, method, {}, o.id, l.quantity, value, c);
+
+      const key = ymd(o.createdAt);
+      const d = days.get(key) ?? { date: key, sales: 0, orders: new Set<string>() };
+      d.sales += value; d.orders.add(o.id);
+      days.set(key, d);
+    }
+  }
+
+  const rows = (m: Map<string, FnbAgg>) => [...m.values()]
+    .map((a) => ({
+      name: a.label, ...a.extra,
+      orders: a.ids.size, quantity: a.quantity,
+      sales: r2(a.sales), cost: r2(a.cost),
+      grossProfit: r2(a.sales - a.cost), margin: pct(a.sales - a.cost, a.sales),
+      share: pct(a.sales, sales),
+    }))
+    .sort((x, y) => y.sales - x.sales);
+
+  const voidRows = voided.flatMap((o) => {
+    const lines = pick(o.items);
+    if (!lines.length) return [];
+    return [{
+      id: o.id, orderNo: o.orderNo, voidedAt: o.voidedAt, salesPoint: o.salesPoint.name,
+      staff: userName(o.staff), reason: o.voidReason,
+      amount: r2(lines.reduce((t, l) => t + n(l.unitPrice) * l.quantity, 0)),
+    }];
+  });
+
+  const unfiltered = !q.salesPointId && !q.section;
+
+  res.json({
+    range: { start: r.startStr, end: r.endStr },
+    filters: { salesPointId: q.salesPointId ?? null, section: q.section ?? null },
+    salesPoints,
+    stats: {
+      netSales: r2(sales), vat: r2(vat), serviceCharge: r2(service),
+      orders: orderIds.size, itemsSold: qtySold,
+      averageOrderValue: orderIds.size ? r2(sales / orderIds.size) : 0,
+      costOfSales: r2(cost), grossProfit: r2(sales - cost), margin: pct(sales - cost, sales),
+      outstandingCredit: r2(outstanding),
+    },
+    bySection: rows(sections),
+    byCategory: rows(categories),
+    items: rows(items),                 // sorted best seller first; the page slices top/bottom
+    bySalesPoint: rows(points),
+    byStaff: rows(staff),
+    byPaymentMethod: rows(methods),
+    trend: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)).map((d) => ({ date: d.date, sales: r2(d.sales), orders: d.orders.size })),
+    complimentary: { orders: compIds.size, value: r2(compValue), cost: r2(compCost) },
+    voids: { count: voidRows.length, total: r2(voidRows.reduce((t, v) => t + v.amount, 0)), rows: voidRows },
+    // The ledger credits revenue with the full subtotal for comps too, so compare against sales + comps.
+    // Only meaningful for the whole hotel, so it is hidden when a filter is applied.
+    reconciliation: unfiltered
+      ? { posSales: r2(sales + compValue), ledgerRevenue: r2(ledger), variance: r2(sales + compValue - n(ledger)) }
+      : null,
   });
 }));
 

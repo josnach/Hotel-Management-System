@@ -55,7 +55,7 @@ async function checkSecondFactor(userId: string, input: { code?: string; recover
   throw new HttpError(400, 'Enter your authentication code');
 }
 
-/* ───────────── Login ───────────── */
+/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Login â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 authRouter.post('/login', limiter, asyncHandler(async (req, res) => {
   const { identifier, password } = parse(z.object({ identifier: z.string().min(1), password: z.string().min(1) }), req.body);
@@ -118,7 +118,7 @@ authRouter.post('/change-password', authenticate, codeLimiter, asyncHandler(asyn
 await audit(prisma, { userId: u.id, action: 'PASSWORD_CHANGED', entity: 'User', entityId: u.id, ip: clientIp(req), meta: { sessionsRevoked: r.count } });
 res.json({ ok: true, sessionsSignedOut: r.count });
 }));
-/* ───────────── Two-factor setup ───────────── */
+/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Two-factor setup â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 authRouter.post('/2fa/setup', authenticate, asyncHandler(async (req, res) => {
   const u = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
@@ -161,7 +161,7 @@ authRouter.post('/2fa/recovery-codes', authenticate, codeLimiter, asyncHandler(a
   res.json({ recoveryCodes: codes });
 }));
 
-/* ───────────── Sessions / devices ───────────── */
+/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Sessions / devices â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 authRouter.get('/sessions', authenticate, asyncHandler(async (req, res) => {
   const rows = await prisma.userSession.findMany({

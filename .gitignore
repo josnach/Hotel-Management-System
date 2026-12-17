@@ -5,3 +5,53 @@ dist
 PRD.md
 TRD.md
 readme.md
+
+backend/.env.staging
+# Local environment and secrets
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Backups and temporary source copies
+*.bak
+*.bak_*
+*.before-*
+*.stage1-*
+*.cleanup-*
+*.audit-fix-*
+*.hardened-*
+*encoding-backup*
+*control-character-backup*
+*final-backup*
+
+# .NET generated output
+**/bin/
+**/obj/
+
+# Published lock-bridge packages are preserved locally
+# Vendor binaries will be distributed separately after licence verification
+lock-bridge/publish/
+
+# Frontend generated output
+*.tsbuildinfo
+
+# Temporary diagnostics and inspection scripts
+backend/find-idempotency-test.cjs
+backend/inspect-*.cjs
+backend/test-db.js
+backend/verify-*.cjs
+find-idempotency-test.cjs
+
+# Database inspection and schema snapshots
+backend/schema-drift-*.sql
+backend/prisma/schema.before-db-introspection.prisma
+backend/prisma/schema.database.prisma
+
+# Historical reporting backups and review artifacts
+reporting-backup-*/
+reporting-prisma-models.txt
+reporting-source-review.txt

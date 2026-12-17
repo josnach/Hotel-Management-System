@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input, NativeSelect } from '@/components/ui/input';
 import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { useAction, useGet } from '@/lib/hooks';
 import { d, money } from '@/lib/utils';
 
@@ -15,14 +16,17 @@ const KEYS = ['/finance/payroll', '/finance/employees', '/finance/payroll/config
 const KIND: Record<string, string> = { PAYE: 'PAYE (state tax office)', PENSION: 'Pension (PFAs)', NHF: 'NHF', LEVIES: 'NSITF and ITF' };
 
 export default function PayrollPage({ initialTab = 'runs' }: { initialTab?: Tab }) {
+  const { user } = useAuth();
+  const canManagePayroll = user?.role === 'ADMIN' || user?.role === 'MANAGER';
   const [tab, setTab] = useState<Tab>(initialTab);
+  const activeTab = tab === 'settings' && !canManagePayroll ? 'runs' : tab;
   return (
     <>
       <PageHeader title="Payroll" subtitle="PAYE, pension and NHF worked out for you. Rates and reliefs are set in Settings." />
-      <div className="mb-4 flex gap-2">{([['runs', 'Payroll runs'], ['staff', 'Employees'], ['settings', 'Settings']] as [Tab, string][]).map(([k, l]) => <Button key={k} variant={tab === k ? 'default' : 'outline'} onClick={() => setTab(k)}>{l}</Button>)}</div>
-      {tab === 'runs' && <Runs />}
-      {tab === 'staff' && <Staff />}
-      {tab === 'settings' && <Settings />}
+      <div className="mb-4 flex gap-2">{([['runs', 'Payroll runs'], ['staff', 'Employees'], ['settings', 'Settings']] as [Tab, string][]).filter(([k]) => k !== 'settings' || canManagePayroll).map(([k, l]) => <Button key={k} variant={activeTab === k ? 'default' : 'outline'} onClick={() => setTab(k)}>{l}</Button>)}</div>
+      {activeTab === 'runs' && <Runs />}
+      {activeTab === 'staff' && <Staff />}
+      {activeTab === 'settings' && canManagePayroll && <Settings />}
     </>
   );
 }
@@ -67,6 +71,9 @@ function NewRun({ onClose, onCreated }: { onClose: () => void; onCreated: (id: s
 }
 
 function RunDetail({ id, onClose }: { id: string; onClose: () => void }) {
+  const { user } = useAuth();
+  const canManagePayroll = user?.role === 'ADMIN' || user?.role === 'MANAGER';
+  const canPreparePayroll = ['ACCOUNTANT', 'MANAGER', 'ADMIN'].includes(user?.role ?? '');
   const run = useGet<any>(`/finance/payroll/${id}`);
   const r = run.data;
   const [edit, setEdit] = useState<any | null>(null);
@@ -87,17 +94,22 @@ function RunDetail({ id, onClose }: { id: string; onClose: () => void }) {
             { header: 'Employee', cell: (s: any) => <button className="text-left text-blue-700 underline" onClick={() => setSlip(s)}>{s.name}</button> },
             { header: 'Gross', cell: (s: any) => money(s.gross) }, { header: 'Pension', cell: (s: any) => money(s.pensionEmployee) }, { header: 'NHF', cell: (s: any) => money(s.nhf) },
             { header: 'PAYE', cell: (s: any) => money(s.paye) }, { header: 'Other', cell: (s: any) => (s.otherDeductions ? money(s.otherDeductions) : '—') }, { header: 'Net', cell: (s: any) => <b className={s.net < 0 ? 'text-red-600' : ''}>{money(s.net)}</b> },
-            { header: '', cell: (s: any) => r.status === 'DRAFT' && <Button size="sm" variant="outline" onClick={() => setEdit(s)}>Bonus / deduction</Button> },
+            { header: '', cell: (s: any) => r.status === 'DRAFT' && canPreparePayroll && <Button size="sm" variant="outline" onClick={() => setEdit(s)}>Bonus / deduction</Button> },
           ]} />
           <div className="flex flex-wrap items-end gap-2">
-            {r.status === 'DRAFT' && <><Button disabled={approve.isPending} onClick={() => confirm('Approve and post this payroll to the books? It cannot be changed afterwards.') && approve.mutate(undefined)}>Approve and post</Button><Button variant="outline" onClick={() => confirm('Discard this draft?') && discard.mutate(undefined)}>Discard</Button></>}
-            {r.status !== 'DRAFT' && <Field label="Pay from"><NativeSelect value={method} onChange={(e) => setMethod(e.target.value as any)}><option value="BANK">Bank</option><option value="CASH">Cash</option></NativeSelect></Field>}
-            {r.status === 'APPROVED' && <Button disabled={pay.isPending} onClick={() => confirm(`Pay ${money(r.totals.net)} net salaries from ${method.toLowerCase()}?`) && pay.mutate(undefined)}>Pay salaries</Button>}
+            {r.status === 'DRAFT' && (
+              <>
+                {canPreparePayroll && <Button size="sm" variant="outline" onClick={() => confirm('Discard this draft?') && discard.mutate(undefined)}>Discard</Button>}
+                {canManagePayroll && <Button disabled={approve.isPending} onClick={() => confirm('Approve this payroll and post it to the books?') && approve.mutate(undefined)}>Approve and post</Button>}
+              </>
+            )}
+            {r.status !== 'DRAFT' && canManagePayroll && <Field label="Pay from"><NativeSelect value={method} onChange={(e) => setMethod(e.target.value as any)}><option value="BANK">Bank</option><option value="CASH">Cash</option></NativeSelect></Field>}
+            {r.status === 'APPROVED' && canManagePayroll && <Button disabled={pay.isPending} onClick={() => confirm(`Pay ${money(r.totals.net)} net salaries from ${method.toLowerCase()}?`) && pay.mutate(undefined)}>Pay salaries</Button>}
           </div>
           {r.status !== 'DRAFT' && (
             <Card className="p-3"><div className="mb-2 font-semibold">Money owed to others from this payroll</div>
               {r.remittances.map((x: any) => (
-                <div key={x.kind} className="flex items-center justify-between border-b py-2 text-sm last:border-0"><span>{KIND[x.kind]}</span><span className="flex items-center gap-3">{money(x.due)}{x.remitted > 0 ? <Badge variant="green">Remitted</Badge> : x.due > 0 ? <Button size="sm" variant="outline" disabled={remit.isPending} onClick={() => confirm(`Pay ${money(x.due)} for ${KIND[x.kind]}?`) && remit.mutate(x.kind)}>Mark as paid</Button> : <span className="text-xs text-muted-foreground">Nothing due</span>}</span></div>
+                <div key={x.kind} className="flex items-center justify-between border-b py-2 text-sm last:border-0"><span>{KIND[x.kind]}</span><span className="flex items-center gap-3">{money(x.due)}{x.remitted > 0 ? <Badge variant="green">Remitted</Badge> : x.due > 0 ? (canManagePayroll ? <Button size="sm" variant="outline" disabled={remit.isPending} onClick={() => confirm(`Pay ${money(x.due)} for ${KIND[x.kind]}?`) && remit.mutate(x.kind)}>Mark as paid</Button> : <span className="text-xs text-muted-foreground">Awaiting authorised remittance</span>) : <span className="text-xs text-muted-foreground">Nothing due</span>}</span></div>
               ))}
               <p className="mt-2 text-xs text-muted-foreground">PAYE goes to the state internal revenue service of each employee's state. Pension goes to each employee's pension company.</p></Card>
           )}

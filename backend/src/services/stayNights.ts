@@ -48,3 +48,12 @@ export function overdueNights(expectedDeparture: Date, now: Date): number {
 
   return Math.max(0, days + (hour * 60 + minute >= checkoutMinutes ? 1 : 0));
 }
+
+/**
+ * Hotel-night count still to be slept between `from` and the departure date.
+ * Unlike nightsBetween() there is NO one-night minimum: on the departure day it is 0,
+ * so a room move that day has nothing left to re-price.
+ */
+export function remainingNights(from: Date, to: Date): number {
+  return Math.max(0, hotelDayNumber(to) - hotelDayNumber(from));
+}

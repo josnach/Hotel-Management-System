@@ -8,6 +8,7 @@ import { requireRole } from '../middleware/auth';
 import { audit } from '../lib/audit';
 import { config } from '../config';
 import { nextAdjustmentNumber } from '../lib/adjustment-number';
+import { checkLowStockForReference, checkStoreLowStock } from '../services/notificationEvents';
 
 export const inventoryRouter = Router();
 
@@ -1304,6 +1305,14 @@ inventoryRouter.post(
       return result;
     });
 
+    if (approve) {
+      if (decided.storeId) {
+        void checkStoreLowStock(decided.storeId, decided.itemId);
+      } else {
+        void checkLowStockForReference(`ADJ:${decided.id}`);
+      }
+    }
+
     res.json(decided);
   }),
 );
@@ -2036,8 +2045,7 @@ storesRouter.post(
       throw new HttpError(400, 'Choose two different stores');
     }
 
-    res.status(201).json(
-      await prisma.$transaction(async (tx) => {
+    const transfer = await prisma.$transaction(async (tx) => {
         const from = await tx.storeItem.findUnique({
           where: {
             storeId_itemId: {
@@ -2093,8 +2101,11 @@ storesRouter.post(
         });
 
         return tx.stockTransfer.create({ data: b });
-      }),
-    );
+      });
+
+    void checkStoreLowStock(b.fromStoreId, b.itemId);
+
+    res.status(201).json(transfer);
   }),
 );
 
@@ -2129,8 +2140,7 @@ storesRouter.post(
 
     const { issueDate, ...issueData } = b;
 
-    res.status(201).json(
-      await prisma.$transaction(async (tx) => {
+    const issue = await prisma.$transaction(async (tx) => {
         const si = await tx.storeItem.findUnique({
           where: {
             storeId_itemId: {
@@ -2197,8 +2207,11 @@ return tx.stockIssue.create({
     ...(issueDate ? { createdAt: issueDate } : {}),
   },
 });
-      }),
-    );
+      });
+
+    void checkStoreLowStock(b.storeId, b.itemId);
+
+    res.status(201).json(issue);
   }),
 );
 
@@ -2552,7 +2565,11 @@ storesRouter.post(
             quantity: b.quantity,
             disposition: b.disposition,
             returnNo: `RET-${Date.now().toString(36).toUpperCase()}`,
-            amount: issue.item.costPrice.times(b.quantity),
+            amount: D(
+  issue.unitCostSnapshot ?? issue.item.costPrice,
+)
+  .times(b.quantity)
+  .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
           },
           include: {
             item: true,

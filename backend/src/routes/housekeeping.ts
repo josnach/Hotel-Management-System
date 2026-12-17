@@ -6,6 +6,7 @@ import { audit } from '../lib/audit';
 import { prisma } from '../lib/prisma';
 import { requireRole } from '../middleware/auth';
 import { CheckItem, createTask } from '../services/housekeeping';
+import { notifyCleaningFinished, notifyRoomNeedsCleaning, notifyRoomReleased } from '../services/notificationEvents';
 
 export const housekeepingRouter = Router();
 const board = requireRole('RECEPTIONIST', 'HOUSEKEEPING'); // see the board and do cleaning work
@@ -60,6 +61,7 @@ housekeepingRouter.post('/tasks', frontDesk, asyncHandler(async (req, res) => {
   const t = await createTask(prisma, room.id, 'MANUAL', b.notes);
   if (!t) throw new HttpError(409, 'This room already has an open cleaning task');
   if (room.status === 'AVAILABLE') await prisma.room.update({ where: { id: room.id }, data: { status: 'CLEANING' } }); // keep it from being sold meanwhile
+   void notifyRoomNeedsCleaning({ roomId: room.id, taskId: t.id, type: 'MANUAL', userId: req.user!.id });
   res.status(201).json(shape(await load(t.id)));
 }));
 
@@ -72,6 +74,7 @@ housekeepingRouter.post('/tasks/:id/assign', frontDesk, asyncHandler(async (req,
     if (!u) throw new HttpError(400, 'Choose an active housekeeping staff member');
   }
   await prisma.housekeepingTask.update({ where: { id: t.id }, data: { assignedToId: userId, assignedAt: userId ? new Date() : null } });
+    if (t.type !== 'STAYOVER') void notifyCleaningFinished({ roomNumber: t.room.number, taskId: t.id, userId: req.user!.id });
   res.json(shape(await load(t.id)));
 }));
 
@@ -122,6 +125,7 @@ housekeepingRouter.post('/tasks/:id/inspect', frontDesk, asyncHandler(async (req
       await tx.housekeepingTask.update({ where: { id: t.id }, data: { status: 'DONE', inspectedAt: new Date(), inspectedById: req.user!.id, inspectionNote: b.note ?? null } });
       // Release the room only if it is still waiting to be cleaned (never override maintenance or an occupied room).
       if (t.room.status === 'CLEANING') await tx.room.update({ where: { id: t.roomId }, data: { status: 'AVAILABLE' } });
+        if (b.pass) void notifyRoomReleased({ roomNumber: t.room.number, taskId: t.id, userId: req.user!.id });
     } else {
       await tx.housekeepingTask.update({ where: { id: t.id }, data: { status: 'IN_PROGRESS', finishedAt: null, reworkCount: { increment: 1 }, inspectionNote: b.note, inspectedById: req.user!.id } });
     }

@@ -1,5 +1,69 @@
 import 'dotenv/config';
 
+const r2Environment = {
+  accountId: process.env.R2_ACCOUNT_ID ?? '',
+  accessKeyId: process.env.R2_ACCESS_KEY_ID ?? '',
+  secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? '',
+  bucketName: process.env.R2_BUCKET_NAME ?? '',
+  endpoint: process.env.R2_ENDPOINT ?? '',
+  region: process.env.R2_REGION ?? 'auto',
+};
+
+const r2ConfiguredValues = [
+  r2Environment.accountId,
+  r2Environment.accessKeyId,
+  r2Environment.secretAccessKey,
+  r2Environment.bucketName,
+];
+
+const r2HasAnyConfiguration =
+  r2ConfiguredValues.some((value) => value.length > 0) ||
+  r2Environment.endpoint.length > 0;
+
+const r2HasCompleteConfiguration =
+  r2ConfiguredValues.every((value) => value.length > 0);
+
+if (r2HasAnyConfiguration && !r2HasCompleteConfiguration) {
+  throw new Error(
+    'Cloudflare R2 configuration is incomplete. Check the R2 environment variable names.',
+  );
+}
+
+const cloudinaryEnvironment = {
+  cloudName: process.env.CLOUDINARY_CLOUD_NAME ?? '',
+  apiKey: process.env.CLOUDINARY_API_KEY ?? '',
+  apiSecret: process.env.CLOUDINARY_API_SECRET ?? '',
+};
+
+const cloudinaryConfiguredValues = [
+  cloudinaryEnvironment.cloudName,
+  cloudinaryEnvironment.apiKey,
+  cloudinaryEnvironment.apiSecret,
+];
+
+const cloudinaryHasAnyConfiguration =
+  cloudinaryConfiguredValues.some((value) => value.length > 0);
+
+const cloudinaryHasCompleteConfiguration =
+  cloudinaryConfiguredValues.every((value) => value.length > 0);
+
+if (
+  cloudinaryHasAnyConfiguration &&
+  !cloudinaryHasCompleteConfiguration
+) {
+  throw new Error(
+    'Cloudinary configuration is incomplete. Check the Cloudinary environment variable names.',
+  );
+}
+
+if (
+  process.env.NODE_ENV === 'production' &&
+  !cloudinaryHasCompleteConfiguration
+) {
+  throw new Error(
+    'A complete Cloudinary configuration is required for production document storage.',
+  );
+}
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   jwtSecret: process.env.JWT_SECRET ?? 'dev-secret-change-me',
@@ -14,6 +78,26 @@ export const config = {
   serviceChargeRate: 0.1,
   checkoutHour: 12,
   hotelName: process.env.HOTEL_NAME ?? 'Koraf Hotels',
+  documentStorage: {
+    cloudinaryEnabled: cloudinaryHasCompleteConfiguration,
+    cloudinaryCloudName: cloudinaryEnvironment.cloudName,
+    cloudinaryApiKey: cloudinaryEnvironment.apiKey,
+    cloudinaryApiSecret: cloudinaryEnvironment.apiSecret,
+    r2Enabled: r2HasCompleteConfiguration,
+    r2AccountId: r2Environment.accountId,
+    r2AccessKeyId: r2Environment.accessKeyId,
+    r2SecretAccessKey: r2Environment.secretAccessKey,
+    r2BucketName: r2Environment.bucketName,
+    r2Endpoint:
+      r2Environment.endpoint ||
+      (r2Environment.accountId
+        ? `https://${r2Environment.accountId}.r2.cloudflarestorage.com`
+        : ''),
+    r2Region: r2Environment.region,
+    localStorageDir:
+      process.env.HMS_DOCUMENT_STORAGE_DIR ??
+      'private-documents',
+  },
 
   hotelAddress: process.env.HOTEL_ADDRESS ?? '',
   hotelPhone: process.env.HOTEL_PHONE ?? '',

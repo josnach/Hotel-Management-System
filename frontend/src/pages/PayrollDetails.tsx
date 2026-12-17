@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, FileText, Info } from 'lucide-react';
 import { api, openPdf } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { Loading } from '@/components/common';
 import DeductionsModal from '@/components/payroll/DeductionsModal';
 import { downloadCsv, errText, naira, RateInfo, RunStatus, shortDate, SlipView, statusLabel, Summary, ui } from '@/lib/payrollUi';
@@ -42,6 +43,9 @@ const Row = ({ label, value, tone = 'text-gray-900' }: { label: string; value: R
 );
 
 export default function PayrollDetails() {
+  const { user } = useAuth();
+  const canManagePayroll = user?.role === 'ADMIN' || user?.role === 'MANAGER';
+  const canPreparePayroll = ['ACCOUNTANT', 'MANAGER', 'ADMIN'].includes(user?.role ?? '');
   const { id = '' } = useParams();
   const qc = useQueryClient();
   const [notice, setNotice] = useState('');
@@ -130,11 +134,11 @@ export default function PayrollDetails() {
         <div className="flex items-center gap-3">
           {d.status === 'DRAFT' && (
             <>
-              <Link to={`/finance/payroll/${id}/edit`} className={ui.btnBlue}>Edit Payroll</Link>
-              <button type="button" className={ui.btnGreen} disabled={approve.isPending} onClick={onApprove}>Approve Payroll</button>
+              {canPreparePayroll && <Link to={`/finance/payroll/${id}/edit`} className={ui.btnBlue}>Edit Payroll</Link>}
+              {canManagePayroll && <button type="button" className={ui.btnGreen} disabled={approve.isPending} onClick={onApprove}>Approve Payroll</button>}
             </>
           )}
-          {d.status === 'APPROVED' && (
+          {d.status === 'APPROVED' && canManagePayroll && (
             <button type="button" className={ui.btnPurple} disabled={pay.isPending} onClick={onPay}>Process Payments</button>
           )}
           <button type="button" className={ui.btnDark} onClick={exportCsv}>Export CSV</button>

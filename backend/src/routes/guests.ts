@@ -5,6 +5,7 @@ import { asyncHandler, clientIp, page, parse } from '../lib/http';
 import { D, prisma } from '../lib/prisma';
 import { requireRole } from '../middleware/auth';
 import { checkIn, checkOut, extendStay, runAutoExtension } from '../services/stays';
+import { getRoomMoveOptions, moveRoom, previewRoomMove } from '../services/roomMove';
 import { folioBalance, postFolioPayment } from '../services/folio';
 import { consentData } from '../messaging/consent';
 import { onCheckedOut } from '../messaging/triggers';
@@ -533,6 +534,52 @@ staysRouter.post('/:id/extend', fd, asyncHandler(async (req, res) => {
       idempotencyKey,
     ),
   );
+}));
+
+// ───── Room move (upgrade / downgrade) ─────
+const roomMoveBody = z.object({
+  toRoomId: z.string().min(1),
+  effectiveFrom: z.enum(['TONIGHT', 'TOMORROW']).default('TONIGHT'),
+  reason: z.string().trim().min(3, 'Give a short reason for the room change').max(300),
+  /** The adjustment the cashier saw in the preview; the move is refused if the price has changed since. */
+  expectedAdjustment: z.coerce.number().optional(),
+  payment: z.object({
+    amount: z.coerce.number().positive(),
+    method: z.enum(['CASH', 'CARD', 'TRANSFER']),
+  }).optional(),
+});
+
+/** Rooms this guest can move to right now, with rate and per-night difference. */
+staysRouter.get('/:id/room-move/options', fd, asyncHandler(async (req, res) => {
+  res.json(await getRoomMoveOptions(req.params.id));
+}));
+
+/** Price impact and "guest owes / guest has credit" for a proposed move. Saves nothing. */
+staysRouter.get('/:id/room-move/preview', fd, asyncHandler(async (req, res) => {
+  const q = parse(z.object({
+    toRoomId: z.string().min(1),
+    effectiveFrom: z.enum(['TONIGHT', 'TOMORROW']).default('TONIGHT'),
+  }), req.query);
+  res.json(await previewRoomMove({ stayId: req.params.id, ...q }));
+}));
+
+/** Moves the guest, re-prices the remaining nights, and posts the difference to the folio. */
+staysRouter.post('/:id/room-move', fd, asyncHandler(async (req, res) => {
+  const b = parse(roomMoveBody, req.body);
+
+  const idempotencyKey = req.get('Idempotency-Key');
+  if (!idempotencyKey || !/^[a-zA-Z0-9_-]{16,128}$/.test(idempotencyKey)) {
+    throw new HttpError(400, 'A valid Idempotency-Key header (16–128 characters) is required.');
+  }
+
+  res.json(await moveRoom({
+    stayId: req.params.id,
+    ...b,
+    idempotencyKey,
+    userId: req.user!.id,
+    role: req.user!.role,
+    ip: clientIp(req),
+  }));
 }));
 
 // Auto extension stats / logs / manual run

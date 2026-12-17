@@ -9,6 +9,7 @@ import { ACC, postJournal } from '../services/accounting';
 import { cashAccountFor } from '../services/folio';
 import { requireRole } from '../middleware/auth';
 import { onReservationConfirmed } from '../messaging/triggers';
+import { notifyReservation, notifyEventBooking } from '../services/notificationEvents';
 import { assertNotBlacklisted } from '../services/crm';
 import { generateReservationNumber } from '../lib/reservationNumber';
 import { checkIn } from '../services/stays';
@@ -1241,6 +1242,9 @@ eventsRouter.post(
       },
     );
 
+    // Fire-and-forget notification, after the transaction has committed.
+    void notifyEventBooking({ eventId: created.id, kind: 'created', userId: req.user?.id });
+
     res.status(201).json({ event: created });
   }),
 );
@@ -1255,7 +1259,7 @@ eventsRouter.put(
   asyncHandler(async (req, res) => {
     const body = parse(eventUpdateBody, req.body);
 
-    const updated = await prisma.$transaction(
+    const { event: updated, previousStatus } = await prisma.$transaction(
       async (tx) => {
         // Serialize concurrent updates and completion requests for this event.
         const locked = await tx.$queryRaw<Array<{ id: string }>>`
@@ -1568,7 +1572,7 @@ eventsRouter.put(
           });
         }
 
-        return tx.eventBooking.update({
+        const event = await tx.eventBooking.update({
           where: { id: req.params.id },
           data: {
             ...(body.title !== undefined
@@ -1616,12 +1620,22 @@ eventsRouter.put(
             payments: true,
           },
         });
+
+        // Return the status from before this update so the notification
+        // below can tell whether the status really changed.
+        return { event, previousStatus: current.status };
       },
       {
         maxWait: 10_000,
         timeout: 30_000,
       },
     );
+
+    // Notify only when the status actually changed (not when the same
+    // status is re-sent with other edits).
+    if (body.status && body.status !== previousStatus) {
+      void notifyEventBooking({ eventId: updated.id, kind: 'status', userId: req.user?.id });
+    }
 
     res.json({ event: updated });
   }),
@@ -1822,6 +1836,8 @@ eventsRouter.post(
         timeout: 30_000,
       },
     );
+
+    void notifyEventBooking({ eventId: result.event.id, kind: 'payment', amount: body.amount, userId: req.user?.id });
 
     res.status(201).json(result);
   }),
@@ -2221,6 +2237,8 @@ eventsRouter.post(
         timeout: 30_000,
       },
     );
+
+    void notifyEventBooking({ eventId: result.event.id, kind: 'refund', amount: body.amount, userId: req.user?.id });
 
     res.status(201).json(result);
   }),
@@ -2826,6 +2844,15 @@ reservationsRouter.post(
       }
     }
 
+    // Staff notifications: one per room reservation created.
+    for (const r of created) {
+      void notifyReservation({
+        reservationId: r.id,
+        kind: confirmed ? 'confirmed' : 'created',
+        userId: req.user!.id,
+      });
+    }
+
     res.status(201).json(created);
   }),
 );
@@ -2946,6 +2973,13 @@ reservationsRouter.post(
     }
 
     if (confirmed) void onReservationConfirmed(reservation.id);
+
+    // Staff notification.
+    void notifyReservation({
+      reservationId: reservation.id,
+      kind: confirmed ? 'confirmed' : 'created',
+      userId: req.user!.id,
+    });
 
     return res.status(201).json(reservation);
   }),
@@ -3322,6 +3356,13 @@ reservationsRouter.put(
         guaranteeType: body.guaranteeType,
         specialRequests: body.specialRequests?.trim() || null,
       },
+    });
+
+    // Staff notification.
+    void notifyReservation({
+      reservationId: updated.id,
+      kind: 'edited',
+      userId: req.user!.id,
     });
 
     res.json({
@@ -3714,6 +3755,14 @@ reservationsRouter.post(
       void onReservationConfirmed(result.reservation.id);
     }
 
+    // Staff notification for the deposit.
+    void notifyReservation({
+      reservationId: result.reservation.id,
+      kind: 'deposit',
+      amount: body.amount,
+      userId: req.user!.id,
+    });
+
     res.status(201).json(result);
   }),
 );
@@ -3838,6 +3887,15 @@ reservationsRouter.patch(
     // Only notify when the status actually changed to Confirmed.
     if (status === 'CONFIRMED' && result.changed) {
       void onReservationConfirmed(result.reservation.id);
+    }
+
+    // Staff notification, only when the status actually changed.
+    if (result.changed) {
+      void notifyReservation({
+        reservationId: result.reservation.id,
+        kind: status === 'CONFIRMED' ? 'confirmed' : status === 'CANCELLED' ? 'cancelled' : 'no_show',
+        userId: req.user!.id,
+      });
     }
 
     res.json(result.reservation);

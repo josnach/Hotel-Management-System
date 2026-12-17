@@ -1,3 +1,4 @@
+
 import { Router } from 'express';
 import { z } from 'zod';
 import { PaymentVoucherStatus, Prisma } from '@prisma/client';
@@ -6,18 +7,34 @@ import { audit } from '../lib/audit';
 import { D, prisma, Tx } from '../lib/prisma';
 import { requireRole } from '../middleware/auth';
 import { postJournal } from '../services/accounting';
+import { notifyVoucher } from '../services/notificationEvents';
 
 export const paymentVouchersRouter = Router();
 
 // ADMIN and MANAGER pass automatically (see requireRole).
 paymentVouchersRouter.use(requireRole('ACCOUNTANT'));
+
 // requireRole('MANAGER') lets in ADMIN and MANAGER only.
 const approver = requireRole('MANAGER');
 
-const SERIALIZABLE = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+const SERIALIZABLE = {
+  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+};
 
-export const PAYEE_TYPES = ['SUPPLIER', 'EMPLOYEE', 'CONTRACTOR', 'UTILITY', 'OTHER'] as const;
-export const PAY_METHODS = ['CASH', 'BANK_TRANSFER', 'CHEQUE', 'CARD'] as const;
+export const PAYEE_TYPES = [
+  'SUPPLIER',
+  'EMPLOYEE',
+  'CONTRACTOR',
+  'UTILITY',
+  'OTHER',
+] as const;
+
+export const PAY_METHODS = [
+  'CASH',
+  'BANK_TRANSFER',
+  'CHEQUE',
+  'CARD',
+] as const;
 
 const money = z
   .union([z.string(), z.number()])
@@ -33,13 +50,16 @@ const isUnique = (e: unknown) =>
 /** PV-YYYY-MM-NNNN, counting up within the month. */
 async function nextVoucherNo(db: Tx | typeof prisma, now = new Date()) {
   const prefix = `PV-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-`;
+
   const last = await db.paymentVoucher.findFirst({
     where: { voucherNo: { startsWith: prefix } },
     orderBy: { voucherNo: 'desc' },
     select: { voucherNo: true },
   });
+
   const parsed = Number(last?.voucherNo.slice(prefix.length));
   const n = Number.isFinite(parsed) ? parsed + 1 : 1;
+
   return `${prefix}${String(n).padStart(4, '0')}`;
 }
 
@@ -47,7 +67,9 @@ async function nextVoucherNo(db: Tx | typeof prisma, now = new Date()) {
 
 paymentVouchersRouter.get(
   '/next-number',
-  asyncHandler(async (_q, res) => res.json({ voucherNo: await nextVoucherNo(prisma) })),
+  asyncHandler(async (_q, res) =>
+    res.json({ voucherNo: await nextVoucherNo(prisma) }),
+  ),
 );
 
 /**
@@ -61,13 +83,17 @@ paymentVouchersRouter.get(
       where: { isActive: true, type: { in: ['EXPENSE', 'ASSET'] } },
       orderBy: { code: 'asc' },
     });
+
     const opt = (a: { id: string; code: string; name: string }) => ({
       id: a.id,
       label: `${a.code} - ${a.name}`,
     });
+
     res.json({
       expense: accounts.filter((a) => a.type === 'EXPENSE').map(opt),
-      cash: accounts.filter((a) => a.type === 'ASSET' && /cash|bank/i.test(a.name)).map(opt),
+      cash: accounts
+        .filter((a) => a.type === 'ASSET' && /cash|bank/i.test(a.name))
+        .map(opt),
     });
   }),
 );
@@ -77,7 +103,10 @@ paymentVouchersRouter.get(
 paymentVouchersRouter.get(
   '/',
   asyncHandler(async (req, res) => {
-    const { q, status, payeeType, from, to } = req.query as Record<string, string | undefined>;
+    const { q, status, payeeType, from, to } = req.query as Record<
+      string,
+      string | undefined
+    >;
 
     const where: Prisma.PaymentVoucherWhereInput = {
       ...(status ? { status: status as PaymentVoucherStatus } : {}),
@@ -108,8 +137,12 @@ paymentVouchersRouter.get(
         take: 500,
       }),
       prisma.paymentVoucher.count({ where }),
-      prisma.paymentVoucher.count({ where: { AND: [where, { status: 'SUBMITTED' }] } }),
-      prisma.paymentVoucher.count({ where: { AND: [where, { status: 'APPROVED' }] } }),
+      prisma.paymentVoucher.count({
+        where: { AND: [where, { status: 'SUBMITTED' }] },
+      }),
+      prisma.paymentVoucher.count({
+        where: { AND: [where, { status: 'APPROVED' }] },
+      }),
       prisma.paymentVoucher.aggregate({
         where: { AND: [where, { status: { not: 'CANCELLED' } }] },
         _sum: { amount: true },
@@ -120,10 +153,16 @@ paymentVouchersRouter.get(
       where: { id: { in: [...new Set(rows.map((r) => r.createdById))] } },
       select: { id: true, fullName: true, username: true },
     });
+
     const nameOf = new Map(users.map((u) => [u.id, u.fullName ?? u.username]));
 
     res.json({
-      summary: { total, pending, approved, totalAmount: sum._sum.amount ?? 0 },
+      summary: {
+        total,
+        pending,
+        approved,
+        totalAmount: sum._sum.amount ?? 0,
+      },
       rows: rows.map((v) => ({
         id: v.id,
         voucherNo: v.voucherNo,
@@ -146,17 +185,25 @@ paymentVouchersRouter.post(
     const b = parse(
       z.object({
         transactionDate: z.coerce.date(),
-        payeeType: z.enum(PAYEE_TYPES, { message: 'Select a payee type' }),
+        payeeType: z.enum(PAYEE_TYPES, {
+          message: 'Select a payee type',
+        }),
         payeeName: z.string().trim().min(1, 'Payee name is required').max(160),
         description: z.string().trim().min(1, 'Description is required').max(500),
         amount: money.optional(),
         debitAccountId: z.string().min(1, 'Select an expense account'),
         creditAccountId: z.string().min(1, 'Select a cash/bank account'),
-        paymentMethod: z.enum(PAY_METHODS, { message: 'Select a payment method' }),
+        paymentMethod: z.enum(PAY_METHODS, {
+          message: 'Select a payment method',
+        }),
         items: z
           .array(
             z.object({
-              description: z.string().trim().min(1, 'Every item needs a description').max(250),
+              description: z
+                .string()
+                .trim()
+                .min(1, 'Every item needs a description')
+                .max(250),
               amount: money,
               accountCode: z.string().trim().max(20).optional(),
             }),
@@ -171,7 +218,10 @@ paymentVouchersRouter.post(
     const total = b.items.length
       ? b.items.reduce((s, i) => s.plus(D(i.amount)), D(0))
       : D(b.amount ?? 0);
-    if (total.lte(0)) throw new HttpError(400, 'Enter an amount greater than zero');
+
+    if (total.lte(0)) {
+      throw new HttpError(400, 'Enter an amount greater than zero');
+    }
 
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -180,9 +230,11 @@ paymentVouchersRouter.post(
             tx.account.findUnique({ where: { id: b.debitAccountId } }),
             tx.account.findUnique({ where: { id: b.creditAccountId } }),
           ]);
+
           if (!debit || !debit.isActive || debit.type !== 'EXPENSE') {
             throw new HttpError(400, 'Choose an active expense account to debit');
           }
+
           if (!credit || !credit.isActive || credit.type !== 'ASSET') {
             throw new HttpError(400, 'Choose an active cash or bank account to credit');
           }
@@ -217,10 +269,24 @@ paymentVouchersRouter.post(
             entity: 'PaymentVoucher',
             entityId: created.id,
             ip: clientIp(req),
-            meta: { voucherNo: created.voucherNo, amount: Number(total) },
+            meta: {
+              voucherNo: created.voucherNo,
+              amount: Number(total),
+            },
           });
+
           return created;
         });
+
+        // Notify only when the voucher was created in submitted status.
+        if (b.submit) {
+          void notifyVoucher({
+            voucherId: voucher.id,
+            action: 'submitted',
+            userId: req.user!.id,
+          });
+        }
+
         return res.status(201).json(voucher);
       } catch (e) {
         // Two people saving at the same moment can pick the same number: try the next one.
@@ -237,18 +303,37 @@ paymentVouchersRouter.post(
   '/:id/submit',
   asyncHandler(async (req, res) => {
     await prisma.$transaction(async (tx) => {
-      const v = await tx.paymentVoucher.findUnique({ where: { id: req.params.id } });
+      const v = await tx.paymentVoucher.findUnique({
+        where: { id: req.params.id },
+      });
+
       if (!v) throw new HttpError(404, 'Voucher not found');
-      if (v.status !== 'DRAFT') throw new HttpError(409, `This voucher is already ${v.status.toLowerCase()}`);
+
+      if (v.status !== 'DRAFT') {
+        throw new HttpError(409, `This voucher is already ${v.status.toLowerCase()}`);
+      }
+
       await tx.paymentVoucher.update({
         where: { id: v.id },
         data: { status: 'SUBMITTED', submittedAt: new Date() },
       });
+
       await audit(tx, {
-        userId: req.user!.id, action: 'VOUCHER_SUBMIT', entity: 'PaymentVoucher',
-        entityId: v.id, ip: clientIp(req), meta: { voucherNo: v.voucherNo },
+        userId: req.user!.id,
+        action: 'VOUCHER_SUBMIT',
+        entity: 'PaymentVoucher',
+        entityId: v.id,
+        ip: clientIp(req),
+        meta: { voucherNo: v.voucherNo },
       });
     }, SERIALIZABLE);
+
+    void notifyVoucher({
+      voucherId: req.params.id,
+      action: 'submitted',
+      userId: req.user!.id,
+    });
+
     res.json({ ok: true });
   }),
 );
@@ -258,22 +343,49 @@ paymentVouchersRouter.post(
   approver,
   asyncHandler(async (req, res) => {
     await prisma.$transaction(async (tx) => {
-      const v = await tx.paymentVoucher.findUnique({ where: { id: req.params.id } });
+      const v = await tx.paymentVoucher.findUnique({
+        where: { id: req.params.id },
+      });
+
       if (!v) throw new HttpError(404, 'Voucher not found');
-      if (v.status !== 'SUBMITTED') throw new HttpError(409, 'Only submitted vouchers can be approved');
+
+      if (v.status !== 'SUBMITTED') {
+        throw new HttpError(409, 'Only submitted vouchers can be approved');
+      }
+
       // Whoever raised the voucher cannot also approve it (an admin can).
       if (v.createdById === req.user!.id && req.user!.role !== 'ADMIN') {
         throw new HttpError(403, 'You cannot approve a voucher you created');
       }
+
       await tx.paymentVoucher.update({
         where: { id: v.id },
-        data: { status: 'APPROVED', approvedById: req.user!.id, approvedAt: new Date() },
+        data: {
+          status: 'APPROVED',
+          approvedById: req.user!.id,
+          approvedAt: new Date(),
+        },
       });
+
       await audit(tx, {
-        userId: req.user!.id, action: 'VOUCHER_APPROVE', entity: 'PaymentVoucher',
-        entityId: v.id, ip: clientIp(req), meta: { voucherNo: v.voucherNo, amount: Number(v.amount) },
+        userId: req.user!.id,
+        action: 'VOUCHER_APPROVE',
+        entity: 'PaymentVoucher',
+        entityId: v.id,
+        ip: clientIp(req),
+        meta: {
+          voucherNo: v.voucherNo,
+          amount: Number(v.amount),
+        },
       });
     }, SERIALIZABLE);
+
+    void notifyVoucher({
+      voucherId: req.params.id,
+      action: 'approved',
+      userId: req.user!.id,
+    });
+
     res.json({ ok: true });
   }),
 );
@@ -287,8 +399,12 @@ paymentVouchersRouter.post(
         where: { id: req.params.id },
         include: { debitAccount: true, creditAccount: true },
       });
+
       if (!v) throw new HttpError(404, 'Voucher not found');
-      if (v.status !== 'APPROVED') throw new HttpError(409, 'Only approved vouchers can be paid');
+
+      if (v.status !== 'APPROVED') {
+        throw new HttpError(409, 'Only approved vouchers can be paid');
+      }
 
       const journal = await postJournal(tx, {
         description: `Payment voucher ${v.voucherNo} - ${v.payeeName}`,
@@ -302,13 +418,33 @@ paymentVouchersRouter.post(
 
       await tx.paymentVoucher.update({
         where: { id: v.id },
-        data: { status: 'PAID', paidById: req.user!.id, paidAt: new Date(), journalId: journal?.id },
+        data: {
+          status: 'PAID',
+          paidById: req.user!.id,
+          paidAt: new Date(),
+          journalId: journal?.id,
+        },
       });
+
       await audit(tx, {
-        userId: req.user!.id, action: 'VOUCHER_PAID', entity: 'PaymentVoucher',
-        entityId: v.id, ip: clientIp(req), meta: { voucherNo: v.voucherNo, amount: Number(v.amount) },
+        userId: req.user!.id,
+        action: 'VOUCHER_PAID',
+        entity: 'PaymentVoucher',
+        entityId: v.id,
+        ip: clientIp(req),
+        meta: {
+          voucherNo: v.voucherNo,
+          amount: Number(v.amount),
+        },
       });
     }, SERIALIZABLE);
+
+    void notifyVoucher({
+      voucherId: req.params.id,
+      action: 'paid',
+      userId: req.user!.id,
+    });
+
     res.json({ ok: true });
   }),
 );
@@ -316,21 +452,55 @@ paymentVouchersRouter.post(
 paymentVouchersRouter.post(
   '/:id/cancel',
   asyncHandler(async (req, res) => {
-    const { reason } = parse(z.object({ reason: z.string().trim().max(500).optional() }), req.body ?? {});
+    const { reason } = parse(
+      z.object({
+        reason: z.string().trim().max(500).optional(),
+      }),
+      req.body ?? {},
+    );
+
     await prisma.$transaction(async (tx) => {
-      const v = await tx.paymentVoucher.findUnique({ where: { id: req.params.id } });
+      const v = await tx.paymentVoucher.findUnique({
+        where: { id: req.params.id },
+      });
+
       if (!v) throw new HttpError(404, 'Voucher not found');
-      if (v.status === 'PAID') throw new HttpError(409, 'A paid voucher cannot be cancelled');
-      if (v.status === 'CANCELLED') throw new HttpError(409, 'This voucher is already cancelled');
+
+      if (v.status === 'PAID') {
+        throw new HttpError(409, 'A paid voucher cannot be cancelled');
+      }
+
+      if (v.status === 'CANCELLED') {
+        throw new HttpError(409, 'This voucher is already cancelled');
+      }
+
       await tx.paymentVoucher.update({
         where: { id: v.id },
-        data: { status: 'CANCELLED', cancelReason: reason || null },
+        data: {
+          status: 'CANCELLED',
+          cancelReason: reason || null,
+        },
       });
+
       await audit(tx, {
-        userId: req.user!.id, action: 'VOUCHER_CANCEL', entity: 'PaymentVoucher',
-        entityId: v.id, ip: clientIp(req), meta: { voucherNo: v.voucherNo, reason: reason ?? null },
+        userId: req.user!.id,
+        action: 'VOUCHER_CANCEL',
+        entity: 'PaymentVoucher',
+        entityId: v.id,
+        ip: clientIp(req),
+        meta: {
+          voucherNo: v.voucherNo,
+          reason: reason ?? null,
+        },
       });
     }, SERIALIZABLE);
+
+    void notifyVoucher({
+      voucherId: req.params.id,
+      action: 'cancelled',
+      userId: req.user!.id,
+    });
+
     res.json({ ok: true });
   }),
 );

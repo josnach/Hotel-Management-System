@@ -87,6 +87,58 @@ export const api = {
   patch: <T = any>(p: string, b?: unknown) =>
     request<T>('PATCH', p, b),
 
+  /** Upload multipart form data without forcing a JSON Content-Type. */
+  upload: async <T = any>(p: string, form: FormData): Promise<T> => {
+    const token = tokenStore.get();
+    const res = await fetch(`${BASE}${p}`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+
+    if (res.status === 401) {
+      tokenStore.clear();
+      window.location.href = '/login';
+    }
+
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      throw new ApiError(res.status, data.message ?? 'Upload failed');
+    }
+
+    return data as T;
+  },
+
+  /** Download an authenticated file and save it using the supplied filename. */
+  download: async (p: string, filename: string): Promise<void> => {
+    const token = tokenStore.get();
+    const res = await fetch(`${BASE}${p}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+
+    if (res.status === 401) {
+      tokenStore.clear();
+      window.location.href = '/login';
+    }
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, data.message ?? 'Download failed');
+    }
+
+    const fileBlob = await res.blob();
+    const url = URL.createObjectURL(fileBlob);
+    const link = document.createElement('a');
+
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  },
   del: <T = any>(p: string) =>
     request<T>('DELETE', p),
 };

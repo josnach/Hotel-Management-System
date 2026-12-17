@@ -1,8 +1,8 @@
+
 import { useState } from 'react';
 import { Link, Outlet, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Bell,
   Clock3,
   Building2,
   ChevronDown,
@@ -17,11 +17,12 @@ import {
   Users,
 } from 'lucide-react';
 
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { canAccessPath, filterNavigation } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { useGet } from '@/lib/hooks';
+import { useStaffNotificationsSocket } from '@/hooks/useStaffNotificationsSocket';
 
 import {
   DropdownMenu,
@@ -32,6 +33,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 
 import { NAV, isGroup, type NavSection } from './nav';
+import { NotificationBell } from './NotificationBell';
+import { MobileNav } from './MobileNav';
 
 const trigger =
   'flex items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium text-white/90 outline-none hover:bg-white/10 data-[state=open]:bg-white/15';
@@ -156,6 +159,7 @@ function SectionMenu({
     </DropdownMenu>
   );
 }
+
 export function AppShell() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
@@ -198,11 +202,44 @@ export function AppShell() {
     queryFn: () => api.get('/dashboard/notifications'),
     refetchInterval: 60_000,
     enabled: canViewDashboardNotifications,
+    refetchOnWindowFocus: true,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429) {
+        return false;
+      }
+      return failureCount < 2;
+    },
+    retryDelay: (attemptIndex) => Math.min(1_000 * 2 ** attemptIndex, 5_000),
   });
 
-    // Active sales points for the Sales & Retail menu (same endpoint POS uses).
+  const queryClient = useQueryClient();
+
+  // Unread count for the bell: every role sees only the notifications for its own role.
+  const { data: myNotes } = useQuery({
+    queryKey: ['staff-notifications-unread'],
+    queryFn: () =>
+      api.get<{ unreadCount: number }>('/staff-notifications', {
+        status: 'unread',
+        limit: 1,
+      }),
+    refetchInterval: 60_000,
+    enabled: Boolean(user),
+  });
+
+  // A new notification arrives over the WebSocket, so refresh the badge straight away.
+  useStaffNotificationsSocket(() => {
+    void queryClient.invalidateQueries({
+      queryKey: ['staff-notifications-unread'],
+    });
+  });
+
+  // Active sales points for the Sales & Retail menu (same endpoint POS uses).
   const canViewSalesPoints = ['ADMIN', 'MANAGER', 'WAITER'].includes(role ?? '');
-  const { data: salesPoints } = useGet<SalesPointLink[]>('/sales-points', {}, canViewSalesPoints);
+  const { data: salesPoints } = useGet<SalesPointLink[]>(
+    '/sales-points',
+    {},
+    canViewSalesPoints,
+  );
 
   // Filter both sections and their nested links using the same
   // permissions used by Protected() in App.tsx.
@@ -217,13 +254,19 @@ export function AppShell() {
   return (
     <div className="min-h-screen">
       <header className="no-print sticky top-0 z-40">
-        <div className="flex items-center gap-2 bg-gradient-to-r from-blue-900 via-blue-800 to-indigo-800 px-4 py-1.5 shadow">
-          <Link
-            to="/"
-            className="mr-3 flex items-center gap-2 text-white"
-          >
+        <div className="flex items-center gap-1 bg-gradient-to-r from-blue-900 via-blue-800 to-indigo-800 px-2 py-1.5 shadow sm:gap-2 sm:px-4">
+          {/* Phones, tablets and laptops below 1536px: menu lives in a slide-out drawer. */}
+          <div className="shrink-0 2xl:hidden">
+            <MobileNav
+              sections={visibleSections}
+              unpaid={unpaid?.count ?? 0}
+              salesPoints={salesPoints ?? []}
+            />
+          </div>
+
+          <Link to="/" className="mr-1 flex shrink-0 items-center gap-2 text-white sm:mr-3">
             <Building2 className="h-6 w-6" />
-            <span className="text-sm font-bold leading-tight">
+            <span className="hidden text-sm font-bold leading-tight sm:block">
               Koraf
               <br />
               Hotels
@@ -233,10 +276,12 @@ export function AppShell() {
           {canViewNextCheckout && (
             <Link
               to="/next-checkout"
-              className={cn(trigger, 'bg-white/10')}
+              title="Next Checkout"
+              aria-label="Next Checkout"
+              className={cn(trigger, 'shrink-0 bg-white/10 px-2 lg:px-3')}
             >
               <DoorOpen className="h-4 w-4" />
-              Next Checkout
+              <span className="hidden lg:inline">Next Checkout</span>
 
               {!!due?.count && (
                 <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-bold text-white">
@@ -245,31 +290,44 @@ export function AppShell() {
               )}
             </Link>
           )}
+
           {['RECEPTIONIST', 'WAITER'].includes(role ?? '') && (
-  <Link
-    to="/my-shift"
-    className={cn(trigger, 'bg-white/10')}
-  >
-    <Clock3 className="h-4 w-4" />
-    My Shift
-  </Link>
-)}
+            <Link
+              to="/my-shift"
+              title="My Shift"
+              aria-label="My Shift"
+              className={cn(trigger, 'shrink-0 bg-white/10 px-2 lg:px-3')}
+            >
+              <Clock3 className="h-4 w-4" />
+              <span className="hidden lg:inline">My Shift</span>
+            </Link>
+          )}
 
-                   {visibleSections.map((section) => (
-            <SectionMenu
-              key={section.label}
-              section={section}
-              unpaid={unpaid?.count ?? 0}
-              salesPoints={salesPoints ?? []}
+          {/* Full menu bar: only on wide screens where it fits. */}
+          <nav className="hidden min-w-0 items-center gap-2 2xl:flex">
+            {visibleSections.map((section) => (
+              <SectionMenu
+                key={section.label}
+                section={section}
+                unpaid={unpaid?.count ?? 0}
+                salesPoints={salesPoints ?? []}
+              />
+            ))}
+          </nav>
+
+          {/* Always visible, never pushed off-screen. */}
+          <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+            <NotificationBell
+              alerts={notes}
+              showAlerts={canViewDashboardNotifications}
+              unreadStaff={myNotes?.unreadCount ?? 0}
             />
-          ))}
 
-          <div className="ml-auto">
             <DropdownMenu>
-              <DropdownMenuTrigger className={trigger}>
+              <DropdownMenuTrigger className={cn(trigger, 'px-2 sm:px-3')}>
                 <UserCircle className="h-5 w-5" />
 
-                <span className="text-left text-xs leading-tight">
+                <span className="hidden max-w-[9rem] truncate text-left text-xs leading-tight sm:block">
                   Welcome,
                   <br />
                   {user?.fullName ?? user?.username}
@@ -278,12 +336,9 @@ export function AppShell() {
                 <ChevronDown className="h-3.5 w-3.5" />
               </DropdownMenuTrigger>
 
-              <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuContent align="end" className="w-56 max-w-[calc(100vw-1rem)]">
                 <div className="px-2 py-1.5 text-sm">
-                  <div className="font-semibold">
-                    {user?.fullName ?? user?.username}
-                  </div>
-
+                  <div className="font-semibold">{user?.fullName ?? user?.username}</div>
                   <div className="text-xs text-muted-foreground">
                     {user?.username}
                     <br />
@@ -293,16 +348,12 @@ export function AppShell() {
 
                 <DropdownMenuSeparator />
 
-                <DropdownMenuItem
-                  onSelect={() => nav('/change-password')}
-                >
+                <DropdownMenuItem onSelect={() => nav('/change-password')}>
                   <KeyRound className="h-4 w-4" />
                   Change Password
                 </DropdownMenuItem>
 
-                <DropdownMenuItem
-                  onSelect={() => nav('/security')}
-                >
+                <DropdownMenuItem onSelect={() => nav('/security')}>
                   <ShieldCheck className="h-4 w-4" />
                   Security &amp; Devices
                 </DropdownMenuItem>
@@ -321,10 +372,7 @@ export function AppShell() {
 
                 <DropdownMenuSeparator />
 
-                <DropdownMenuItem
-                  className="text-red-600"
-                  onSelect={logout}
-                >
+                <DropdownMenuItem className="text-red-600" onSelect={logout}>
                   <LogOut className="h-4 w-4" />
                   Logout
                 </DropdownMenuItem>
@@ -332,30 +380,9 @@ export function AppShell() {
             </DropdownMenu>
           </div>
         </div>
-
-        {canViewDashboardNotifications && (
-          <div className="flex items-center justify-between bg-blue-600 px-4 py-1 text-xs text-white">
-            <div
-              className="relative flex items-center gap-1"
-              title={`${notes?.overdueCheckouts ?? 0} overdue checkouts, ${notes?.unpaidBills ?? 0} unpaid bills, ${notes?.lowStock ?? 0} low stock${notes?.guardHigh ? `, ${notes.guardHigh} high-risk Revenue Guard flags` : ''}`}
-            >
-              <Bell className="h-4 w-4" />
-
-              {!!notes?.total && (
-                <span className="rounded-full bg-red-600 px-1.5 text-[10px] font-bold">
-                  {notes.total > 9 ? '9+' : notes.total}
-                </span>
-              )}
-            </div>
-
-            <span className="opacity-90">
-              Last updated: Just now
-            </span>
-          </div>
-        )}
       </header>
 
-      <main className="mx-auto max-w-[1500px] p-6">
+      <main className="mx-auto max-w-[1500px] p-3 sm:p-4 lg:p-6">
         <Outlet />
       </main>
     </div>

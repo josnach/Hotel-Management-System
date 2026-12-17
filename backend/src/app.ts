@@ -47,6 +47,7 @@ import { paymentVouchersRouter } from './routes/paymentVouchers';
 import { purchaseOrdersRouter, suppliersRouter } from './routes/purchasing';
 import { reportsExtraRouter } from './routes/reportsExtra';
 import { securityExtraRouter } from './routes/securityExtra';
+import { guestKeyCardsRouter } from './routes/guestKeyCards';
 
 
 
@@ -95,6 +96,7 @@ api.use('/maintenance', maintenanceModuleRouter);
 api.use('/guests', guestsRouter);
 api.use('/groups', groupsRouter);
 api.use('/stays', staysRouter);
+api.use('/guest-key-cards', guestKeyCardsRouter);
 api.use('/folios', foliosRouter);
 api.use('/reservations', reservationsRouter);
 api.use('/sales-points', salesPointsRouter);

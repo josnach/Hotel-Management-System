@@ -153,6 +153,16 @@ financeRouter.put('/accounts/:id', acct, asyncHandler(async (req, res) => {
     where: { id: req.params.id },
   });
 
+  if (
+    account.isSystem &&
+    Object.keys(body).some((field) => field !== 'description')
+  ) {
+    throw new HttpError(
+      409,
+      'System accounts cannot have their name, type, category or active status changed.',
+    );
+  }
+
   const entryCount = await prisma.journalLine.count({
     where: { accountId: account.id },
   });
@@ -183,6 +193,10 @@ financeRouter.post('/accounts/:id/toggle', acct, asyncHandler(async (req, res) =
   const account = await prisma.account.findUniqueOrThrow({
     where: { id: req.params.id },
   });
+
+  if (account.isSystem && account.isActive) {
+    throw new HttpError(409, 'System accounts cannot be deactivated.');
+  }
 
   const updated = await prisma.account.update({
     where: { id: account.id },
@@ -535,65 +549,12 @@ financeRouter.get('/suppliers', asyncHandler(async (_q, res) => res.json(await p
 
 financeRouter.post('/suppliers', acct, asyncHandler(async (req, res) => res.status(201).json(await prisma.supplier.create({ data: parse(z.object({ name: z.string().min(1), phone: z.string().optional(), email: z.string().email().optional() }), req.body) }))));
 
-financeRouter.get('/purchase-orders', asyncHandler(async (req, res) => {
-
-  const { status, supplierId, q, start, end } = req.query as Record<string, string | undefined>;
-
-  const rows = await prisma.purchaseOrder.findMany({ where: { ...(status ? { status: status as any } : {}), ...(supplierId ? { supplierId } : {}), ...(q ? { OR: [{ poNo: { contains: q, mode: 'insensitive' } }, { supplier: { name: { contains: q, mode: 'insensitive' } } }] } : {}), ...(start || end ? { createdAt: { gte: start ? new Date(start) : undefined, lte: end ? new Date(`${end}T23:59:59`) : undefined } } : {}) }, include: { supplier: true, items: { include: { item: true } } }, orderBy: { createdAt: 'desc' } });
-
-  const grouped = await prisma.purchaseOrder.groupBy({ by: ['status'], _count: true });
-
-  res.json({ summary: { total: grouped.reduce((s, g) => s + g._count, 0), ...Object.fromEntries(grouped.map((g) => [g.status, g._count])) }, rows });
-
+financeRouter.post('/purchase-orders/:id/status', acct, asyncHandler(async (_req, _res) => {
+  throw new HttpError(
+    409,
+    'Use the purchase-order submission and independent approval workflow',
+  );
 }));
-
-financeRouter.post('/purchase-orders', acct, asyncHandler(async (req, res) => {
-
-  const b = parse(z.object({ supplierId: z.string(), notes: z.string().optional(), items: z.array(z.object({ itemId: z.string(), quantity: z.coerce.number().positive(), unitCost: z.coerce.number().min(0) })).min(1) }), req.body);
-
-  const total = b.items.reduce((s, i) => s.plus(D(i.quantity).times(i.unitCost)), D(0));
-
-  res.status(201).json(await prisma.purchaseOrder.create({ data: { poNo: `PO-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`, supplierId: b.supplierId, notes: b.notes, total, status: 'DRAFT', items: { create: b.items } } }));
-
-}));
-
-financeRouter.post('/purchase-orders/:id/status', acct, asyncHandler(async (req, res) => {
-
-  const { status } = parse(z.object({ status: z.enum(['PENDING', 'APPROVED', 'CANCELLED']) }), req.body);
-
-  res.json(await prisma.purchaseOrder.update({ where: { id: req.params.id }, data: { status } }));
-
-}));
-
-/** Receiving stock increases item stock and posts Dr Inventory / Cr Accounts Payable-equivalent (Cash/Bank on receipt is configurable). */
-
-financeRouter.post('/purchase-orders/:id/receive', acct, asyncHandler(async (req, res) => {
-
-  const { paid } = parse(z.object({ paid: z.boolean().default(true) }), req.body ?? {});
-
-  res.json(await prisma.$transaction(async (tx) => {
-
-    const po = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: req.params.id }, include: { items: true } });
-
-    if (po.status !== 'APPROVED') throw new HttpError(409, 'Only approved purchase orders can be received');
-
-    for (const li of po.items) {
-
-      const it = await tx.inventoryItem.update({ where: { id: li.itemId }, data: { quantity: { increment: li.quantity }, costPrice: li.unitCost } });
-
-      await tx.stockMovement.create({ data: { itemId: li.itemId, type: 'PURCHASE', quantity: li.quantity, balance: it.quantity, reference: po.poNo, userId: req.user!.id } });
-
-    }
-
-    await postJournal(tx, { description: `Goods received ${po.poNo}`, reference: po.poNo, userId: req.user!.id, lines: [{ code: ACC.INVENTORY, debit: po.total }, { code: paid ? ACC.BANK : ACC.SALARIES_PAYABLE, credit: po.total }] });
-
-    return tx.purchaseOrder.update({ where: { id: po.id }, data: { status: 'RECEIVED', receivedAt: new Date() } });
-
-  }));
-
-}));
-
-
 
 // Ledgers
 

@@ -177,7 +177,7 @@ function ItemDialog({ open, onClose, item }: ItemDialogProps) {
               </NativeSelect>
             </Field>
 
-            <Field label="Selling price (â‚¦)">
+            <Field label="Selling price (₦)">
               <Input
                 type="number"
                 min="0"
@@ -189,7 +189,7 @@ function ItemDialog({ open, onClose, item }: ItemDialogProps) {
               />
             </Field>
 
-            <Field label="Cost price (â‚¦)">
+            <Field label="Cost price (₦)">
               <Input
                 type="number"
                 min="0"
@@ -434,7 +434,7 @@ function CentralMenuManagement() {
             </NativeSelect>
           </Field>
 
-          <Field label="Shared selling price (â‚¦)">
+          <Field label="Shared selling price (₦)">
             <Input
               type="number"
               min="0"
@@ -469,7 +469,7 @@ function CentralMenuManagement() {
               <Plus className="mr-1 h-4 w-4" />
 
               {create.isPending
-                ? 'Addingâ€¦'
+                ? 'Adding…'
                 : 'Add to all sales points'}
             </Button>
           </div>
@@ -495,7 +495,7 @@ function CentralMenuManagement() {
 
       {isLoading ? (
         <p className="py-4 text-sm text-slate-500">
-          Loading menuâ€¦
+          Loading menu…
         </p>
       ) : !menu?.length ? (
         <p className="rounded-md bg-slate-50 p-4 text-sm text-slate-500">
@@ -561,7 +561,7 @@ function CentralMenuManagement() {
                       </NativeSelect>
                     </Field>
 
-                    <Field label="Shared price (â‚¦)">
+                    <Field label="Shared price (₦)">
                       <Input
                         type="number"
                         min="0"
@@ -602,7 +602,7 @@ function CentralMenuManagement() {
                           Number(editing.sellPrice) < 0
                         }
                       >
-                        {update.isPending ? 'Savingâ€¦' : 'Save'}
+                        {update.isPending ? 'Saving…' : 'Save'}
                       </Button>
 
                       <Button
@@ -638,7 +638,7 @@ function CentralMenuManagement() {
                       </div>
 
                       <div className="mt-1 text-sm text-slate-600">
-                        {item.description || 'No description'} Â·{' '}
+                        {item.description || 'No description'} ·{' '}
                         <strong>{money(item.sellPrice)}</strong>
                       </div>
 
@@ -678,7 +678,7 @@ function CentralMenuManagement() {
                           }}
                         >
                           {update.isPending
-                            ? 'Updatingâ€¦'
+                            ? 'Updating…'
                             : isGloballyActive
                               ? 'Deactivate Everywhere'
                               : 'Activate Everywhere'}
@@ -1775,7 +1775,7 @@ export default function Inventory() {
       <FilterBar>
         <Field label="Item Name">
           <Input
-            placeholder="Search itemsâ€¦"
+            placeholder="Search items…"
             value={f.q}
             onChange={(e) =>
               setF({ ...f, q: e.target.value })
@@ -1859,7 +1859,7 @@ export default function Inventory() {
           },
           {
             header: 'Sales Point',
-            cell: (i: any) => i.salesPoint?.name ?? 'â€”',
+            cell: (i: any) => i.salesPoint?.name ?? '—',
           },
           {
             header: 'Price',

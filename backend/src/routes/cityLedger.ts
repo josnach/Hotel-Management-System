@@ -1,19 +1,25 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { CityLedgerStatus, Prisma } from '@prisma/client';
+
 import { asyncHandler, clientIp, HttpError, parse } from '../lib/http';
 import { audit } from '../lib/audit';
 import { D, prisma } from '../lib/prisma';
 import { requireRole } from '../middleware/auth';
+
 import { ACC, postJournal } from '../services/accounting';
 import { createLedgerEntry } from '../services/cityLedger';
 import { cashAccountFor, postFolioCharge } from '../services/folio';
+import { notifyFinance } from '../services/notificationEvents';
 
 export const cityLedgerRouter = Router();
+
 // ADMIN and MANAGER pass automatically (see requireRole).
 cityLedgerRouter.use(requireRole('ACCOUNTANT'));
 
-const SERIALIZABLE = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+const SERIALIZABLE = {
+  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+};
 
 const money = z
   .union([z.string(), z.number()])
@@ -26,26 +32,38 @@ const money = z
 const nameOf = (e: {
   guest: { firstName: string; lastName: string } | null;
   group: { name: string } | null;
-}) => (e.guest ? `${e.guest.firstName} ${e.guest.lastName}` : (e.group?.name ?? 'N/A'));
+}) =>
+  e.guest
+    ? `${e.guest.firstName} ${e.guest.lastName}`
+    : (e.group?.name ?? 'N/A');
 
 const include = { guest: true, group: true } as const;
 
 /* ───────────── LIST + summary cards ───────────── */
+
 cityLedgerRouter.get(
   '/',
   asyncHandler(async (req, res) => {
     const status = String(req.query.status ?? 'ALL').toUpperCase();
+
     const where: Prisma.CityLedgerEntryWhereInput =
-      status === 'ALL' ? {} : { status: status as CityLedgerStatus };
+      status === 'ALL'
+        ? {}
+        : { status: status as CityLedgerStatus };
 
     const [rows, open] = await Promise.all([
       prisma.cityLedgerEntry.findMany({
         where,
         include,
-        orderBy: [{ transactionDate: 'desc' }, { createdAt: 'desc' }],
+        orderBy: [
+          { transactionDate: 'desc' },
+          { createdAt: 'desc' },
+        ],
         take: 1000,
       }),
-      // The cards always show what is still open, whatever tab is selected.
+
+      // The cards always show what is still open,
+      // whatever tab is selected.
       prisma.cityLedgerEntry.groupBy({
         by: ['type'],
         where: { status: 'COMPLETED' },
@@ -53,12 +71,19 @@ cityLedgerRouter.get(
       }),
     ]);
 
-    const sum = (t: 'DEBIT' | 'CREDIT') => D(open.find((o) => o.type === t)?._sum.amount ?? 0);
+    const sum = (t: 'DEBIT' | 'CREDIT') =>
+      D(open.find((o) => o.type === t)?._sum.amount ?? 0);
+
     const receivables = sum('DEBIT');
     const payables = sum('CREDIT');
 
     res.json({
-      summary: { receivables, payables, net: receivables.minus(payables) },
+      summary: {
+        receivables,
+        payables,
+        net: receivables.minus(payables),
+      },
+
       rows: rows.map((e) => ({
         id: e.id,
         date: e.transactionDate,
@@ -74,15 +99,28 @@ cityLedgerRouter.get(
 
 /* ───────────── Dropdown sources ───────────── */
 
-/** "Add Transaction" guest dropdown: `Name - phone` plus "(Checked In)" for in-house guests. */
+/**
+ * "Add Transaction" guest dropdown:
+ * Name - phone plus "(Checked In)" for in-house guests.
+ */
 cityLedgerRouter.get(
   '/guests',
   asyncHandler(async (_q, res) => {
     const guests = await prisma.guest.findMany({
-      orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+      orderBy: [
+        { firstName: 'asc' },
+        { lastName: 'asc' },
+      ],
       take: 2000,
-      include: { stays: { where: { status: 'CHECKED_IN' }, select: { id: true }, take: 1 } },
+      include: {
+        stays: {
+          where: { status: 'CHECKED_IN' },
+          select: { id: true },
+          take: 1,
+        },
+      },
     });
+
     res.json(
       guests.map((g) => ({
         id: g.id,
@@ -93,15 +131,25 @@ cityLedgerRouter.get(
   }),
 );
 
-/** "Post to Guest" dropdown: in-house guests as `Name (Room: 210)`. */
+/**
+ * "Post to Guest" dropdown:
+ * In-house guests as Name (Room: 210).
+ */
 cityLedgerRouter.get(
   '/in-house',
   asyncHandler(async (_q, res) => {
     const stays = await prisma.stay.findMany({
-      where: { status: 'CHECKED_IN', folio: { isNot: null } },
-      include: { guest: true, room: true },
+      where: {
+        status: 'CHECKED_IN',
+        folio: { isNot: null },
+      },
+      include: {
+        guest: true,
+        room: true,
+      },
       orderBy: { checkInAt: 'desc' },
     });
+
     res.json(
       stays.map((s) => ({
         stayId: s.id,
@@ -113,6 +161,7 @@ cityLedgerRouter.get(
 );
 
 /* ───────────── ADD TRANSACTION ───────────── */
+
 cityLedgerRouter.post(
   '/',
   asyncHandler(async (req, res) => {
@@ -121,15 +170,25 @@ cityLedgerRouter.post(
         guestId: z.string().min(1, 'Select a guest'),
         type: z.enum(['DEBIT', 'CREDIT']),
         amount: money,
-        description: z.string().trim().min(1, 'Description is required').max(250),
+        description: z
+          .string()
+          .trim()
+          .min(1, 'Description is required')
+          .max(250),
         transactionDate: z.coerce.date().optional(),
       }),
       req.body,
     );
 
     const entry = await prisma.$transaction(async (tx) => {
-      const guest = await tx.guest.findUnique({ where: { id: b.guestId } });
-      if (!guest) throw new HttpError(404, 'Guest not found');
+      const guest = await tx.guest.findUnique({
+        where: { id: b.guestId },
+      });
+
+      if (!guest) {
+        throw new HttpError(404, 'Guest not found');
+      }
+
       const stay = await tx.stay.findFirst({
         where: { guestId: guest.id },
         orderBy: { checkInAt: 'desc' },
@@ -153,9 +212,22 @@ cityLedgerRouter.post(
         entity: 'CityLedgerEntry',
         entityId: created.id,
         ip: clientIp(req),
-        meta: { type: b.type, amount: b.amount },
+        meta: {
+          type: b.type,
+          amount: b.amount,
+        },
       });
+
       return created;
+    });
+
+    // Notify finance only after the transaction commits successfully.
+    void notifyFinance({
+      title: 'City Ledger Entry',
+      body: `${b.type === 'DEBIT' ? 'Receivable' : 'Credit'} of ₦${Number(b.amount).toLocaleString('en-NG')}: ${b.description}`,
+      entityType: 'CityLedgerEntry',
+      entityId: entry.id,
+      userId: req.user!.id,
     });
 
     res.status(201).json(entry);
@@ -163,12 +235,15 @@ cityLedgerRouter.post(
 );
 
 /* ───────────── PAY (debit entries) ───────────── */
+
 cityLedgerRouter.post(
   '/:id/pay',
   asyncHandler(async (req, res) => {
     const b = parse(
       z.object({
-        method: z.enum(['CASH', 'CARD', 'TRANSFER'], { message: 'Select a payment method' }),
+        method: z.enum(['CASH', 'CARD', 'TRANSFER'], {
+          message: 'Select a payment method',
+        }),
         paymentDate: z.coerce.date().optional(),
         reference: z.string().trim().max(120).optional(),
         notes: z.string().trim().max(500).optional(),
@@ -176,11 +251,26 @@ cityLedgerRouter.post(
       req.body,
     );
 
-    await prisma.$transaction(async (tx) => {
-      const e = await tx.cityLedgerEntry.findUnique({ where: { id: req.params.id }, include });
-      if (!e) throw new HttpError(404, 'Transaction not found');
-      if (e.type !== 'DEBIT') throw new HttpError(400, 'Only debit transactions can be paid');
-      if (e.status !== 'COMPLETED') throw new HttpError(409, `This transaction is already ${e.status.toLowerCase()}`);
+    const paidEntry = await prisma.$transaction(async (tx) => {
+      const e = await tx.cityLedgerEntry.findUnique({
+        where: { id: req.params.id },
+        include,
+      });
+
+      if (!e) {
+        throw new HttpError(404, 'Transaction not found');
+      }
+
+      if (e.type !== 'DEBIT') {
+        throw new HttpError(400, 'Only debit transactions can be paid');
+      }
+
+      if (e.status !== 'COMPLETED') {
+        throw new HttpError(
+          409,
+          `This transaction is already ${e.status.toLowerCase()}`,
+        );
+      }
 
       await postJournal(tx, {
         date: b.paymentDate,
@@ -188,12 +278,18 @@ cityLedgerRouter.post(
         reference: `CITYLEDGER:${e.id}:PAY`,
         userId: req.user!.id,
         lines: [
-          { code: cashAccountFor(b.method), debit: e.amount },
-          { code: ACC.AR_CITY, credit: e.amount },
+          {
+            code: cashAccountFor(b.method),
+            debit: e.amount,
+          },
+          {
+            code: ACC.AR_CITY,
+            credit: e.amount,
+          },
         ],
       });
 
-      await tx.cityLedgerEntry.update({
+      const updated = await tx.cityLedgerEntry.update({
         where: { id: e.id },
         data: {
           status: 'PAID',
@@ -210,34 +306,68 @@ cityLedgerRouter.post(
         entity: 'CityLedgerEntry',
         entityId: e.id,
         ip: clientIp(req),
-        meta: { amount: Number(e.amount), method: b.method, reference: b.reference ?? null },
+        meta: {
+          amount: Number(e.amount),
+          method: b.method,
+          reference: b.reference ?? null,
+        },
       });
+
+      return updated;
     }, SERIALIZABLE);
+
+    // Notify finance after successful payment and database commit.
+    void notifyFinance({
+      title: 'City Ledger Payment',
+      body: `Payment of ₦${Number(paidEntry.amount).toLocaleString('en-NG')}: ${paidEntry.description}`,
+      entityType: 'CityLedgerEntry',
+      entityId: paidEntry.id,
+      userId: req.user!.id,
+    });
 
     res.json({ ok: true });
   }),
 );
 
 /* ───────────── REFUND (credit entries) ───────────── */
+
 cityLedgerRouter.post(
   '/:id/refund',
   asyncHandler(async (req, res) => {
     const b = parse(
       z.object({
-        method: z.enum(['CASH', 'BANK_TRANSFER', 'CREDIT_NOTE'], { message: 'Select a refund method' }),
+        method: z.enum(['CASH', 'BANK_TRANSFER', 'CREDIT_NOTE'], {
+          message: 'Select a refund method',
+        }),
         refundDate: z.coerce.date().optional(),
         reason: z.string().trim().max(500).optional(),
       }),
       req.body,
     );
 
-    await prisma.$transaction(async (tx) => {
-      const e = await tx.cityLedgerEntry.findUnique({ where: { id: req.params.id }, include });
-      if (!e) throw new HttpError(404, 'Transaction not found');
-      if (e.type !== 'CREDIT') throw new HttpError(400, 'Only credit transactions can be refunded');
-      if (e.status !== 'COMPLETED') throw new HttpError(409, `This transaction is already ${e.status.toLowerCase()}`);
+    const refundedEntry = await prisma.$transaction(async (tx) => {
+      const e = await tx.cityLedgerEntry.findUnique({
+        where: { id: req.params.id },
+        include,
+      });
 
-      // A credit note keeps the money in the hotel, so only cash and bank refunds move cash.
+      if (!e) {
+        throw new HttpError(404, 'Transaction not found');
+      }
+
+      if (e.type !== 'CREDIT') {
+        throw new HttpError(400, 'Only credit transactions can be refunded');
+      }
+
+      if (e.status !== 'COMPLETED') {
+        throw new HttpError(
+          409,
+          `This transaction is already ${e.status.toLowerCase()}`,
+        );
+      }
+
+      // A credit note keeps the money in the hotel,
+      // so only cash and bank refunds move cash.
       if (b.method !== 'CREDIT_NOTE') {
         await postJournal(tx, {
           date: b.refundDate,
@@ -245,13 +375,19 @@ cityLedgerRouter.post(
           reference: `CITYLEDGER:${e.id}:REFUND`,
           userId: req.user!.id,
           lines: [
-            { code: ACC.GUEST_DEPOSITS, debit: e.amount },
-            { code: b.method === 'CASH' ? ACC.CASH : ACC.BANK, credit: e.amount },
+            {
+              code: ACC.GUEST_DEPOSITS,
+              debit: e.amount,
+            },
+            {
+              code: b.method === 'CASH' ? ACC.CASH : ACC.BANK,
+              credit: e.amount,
+            },
           ],
         });
       }
 
-      await tx.cityLedgerEntry.update({
+      const updated = await tx.cityLedgerEntry.update({
         where: { id: e.id },
         data: {
           status: 'REFUNDED',
@@ -267,15 +403,31 @@ cityLedgerRouter.post(
         entity: 'CityLedgerEntry',
         entityId: e.id,
         ip: clientIp(req),
-        meta: { amount: Number(e.amount), method: b.method, reason: b.reason ?? null },
+        meta: {
+          amount: Number(e.amount),
+          method: b.method,
+          reason: b.reason ?? null,
+        },
       });
+
+      return updated;
     }, SERIALIZABLE);
+
+    // Notify finance after successful refund and database commit.
+    void notifyFinance({
+      title: 'City Ledger Refund',
+      body: `Refund of ₦${Number(refundedEntry.amount).toLocaleString('en-NG')}: ${refundedEntry.description}`,
+      entityType: 'CityLedgerEntry',
+      entityId: refundedEntry.id,
+      userId: req.user!.id,
+    });
 
     res.json({ ok: true });
   }),
 );
 
 /* ───────────── POST TO GUEST ACCOUNT ───────────── */
+
 cityLedgerRouter.post(
   '/:id/post-to-guest',
   asyncHandler(async (req, res) => {
@@ -286,22 +438,49 @@ cityLedgerRouter.post(
       }),
       req.body,
     );
-    if (!b.stayId && !b.roomNumber) throw new HttpError(400, 'Select a guest or enter a room number');
+
+    if (!b.stayId && !b.roomNumber) {
+      throw new HttpError(400, 'Select a guest or enter a room number');
+    }
 
     await prisma.$transaction(async (tx) => {
-      const e = await tx.cityLedgerEntry.findUnique({ where: { id: req.params.id }, include });
-      if (!e) throw new HttpError(404, 'Transaction not found');
-      if (e.status !== 'COMPLETED') throw new HttpError(409, `This transaction is already ${e.status.toLowerCase()}`);
+      const e = await tx.cityLedgerEntry.findUnique({
+        where: { id: req.params.id },
+        include,
+      });
+
+      if (!e) {
+        throw new HttpError(404, 'Transaction not found');
+      }
+
+      if (e.status !== 'COMPLETED') {
+        throw new HttpError(
+          409,
+          `This transaction is already ${e.status.toLowerCase()}`,
+        );
+      }
 
       const stay = await tx.stay.findFirst({
         where: {
           status: 'CHECKED_IN',
-          ...(b.stayId ? { id: b.stayId } : { room: { number: b.roomNumber } }),
+          ...(b.stayId
+            ? { id: b.stayId }
+            : { room: { number: b.roomNumber } }),
         },
-        include: { folio: true, guest: true, room: true },
+        include: {
+          folio: true,
+          guest: true,
+          room: true,
+        },
       });
+
       if (!stay || !stay.folio) {
-        throw new HttpError(404, b.stayId ? 'That guest is not checked in' : `No checked-in guest found in room ${b.roomNumber}`);
+        throw new HttpError(
+          404,
+          b.stayId
+            ? 'That guest is not checked in'
+            : `No checked-in guest found in room ${b.roomNumber}`,
+        );
       }
 
       const description = `City ledger: ${e.description}`;
@@ -323,10 +502,17 @@ cityLedgerRouter.post(
           reference: `CITYLEDGER:${e.id}:POST`,
           userId: req.user!.id,
           lines: [
-            { code: ACC.GUEST_DEPOSITS, debit: e.amount },
-            { code: ACC.AR_GUEST, credit: e.amount },
+            {
+              code: ACC.GUEST_DEPOSITS,
+              debit: e.amount,
+            },
+            {
+              code: ACC.AR_GUEST,
+              credit: e.amount,
+            },
           ],
         });
+
         await tx.folioTransaction.create({
           data: {
             folioId: stay.folio.id,
@@ -357,7 +543,12 @@ cityLedgerRouter.post(
         entity: 'CityLedgerEntry',
         entityId: e.id,
         ip: clientIp(req),
-        meta: { amount: Number(e.amount), type: e.type, room: stay.room.number, folioId: stay.folio.id },
+        meta: {
+          amount: Number(e.amount),
+          type: e.type,
+          room: stay.room.number,
+          folioId: stay.folio.id,
+        },
       });
     }, SERIALIZABLE);
 

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Banknote, BedDouble, Brush, Building2, CalendarDays, PieChart, TrendingUp, Users } from 'lucide-react';
+import { Banknote, BedDouble, Brush, Building2, CalendarDays, PieChart, TrendingUp, Users, Utensils  } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { canAccessPath } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
@@ -10,6 +10,7 @@ const CARDS: { title: string; sub: string; to: string; tone: Tone; icon: typeof 
   { title: 'Revenue by Department', sub: 'Department-wise Breakdown', to: '/reports/revenue-department', tone: 'green', icon: Banknote },
   { title: 'Occupancy Statistics', sub: 'Room Revenue Analysis', to: '/reports/occupancy-statistics', tone: 'cyan', icon: BedDouble },
   { title: 'Room Status', sub: 'Real-time Dashboard', to: '/reports/room-status-dashboard', tone: 'amber', icon: Building2, btn: 'View Dashboard' },
+  { title: 'Food & Beverage', sub: 'Sales, Items & Outlets', to: '/reports/fnb', tone: 'amber', icon: Utensils },
   { title: 'Arrival/Departure', sub: 'Schedule & Movements', to: '/reports/arrival-departure', tone: 'purple', icon: CalendarDays },
   { title: 'Room Type Performance', sub: 'Distribution & Analysis', to: '/reports/room-type-performance', tone: 'red', icon: PieChart },
   { title: 'Guest Movement', sub: 'Check-in/out Patterns', to: '/reports/guest-movement', tone: 'grey', icon: Users },

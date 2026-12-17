@@ -6,7 +6,7 @@ import { asyncHandler, page, parse, HttpError } from '../lib/http';
 import { D, prisma } from '../lib/prisma';
 import { requireRole } from '../middleware/auth';
 import { createOrder, payOrder, voidOrder, updateOrderStatus, completeOrder } from '../services/orders';
-import { notifyRoles, notifyStaff } from '../services/staffNotifications';
+import { notifyOrderReady, notifyOrderPaid, notifyOrderVoided } from '../services/notificationEvents';
 
 const pos = requireRole('WAITER', 'MANAGER');
 const kitchen = requireRole('WAITER', 'CHEF', 'MANAGER');
@@ -437,20 +437,8 @@ ordersRouter.patch(
 
     // Notify the original waiter when kitchen staff mark
     // the order as ready.
-    if (status === 'READY') {
-      void notifyStaff(updated.staffId, {
-        title: 'Order ready',
-        body: `Order ${updated.orderNo} is ready for pickup.`,
-        category: 'ORDERS',
-        entityType: 'Order',
-        entityId: updated.id,
-        createdByUserId: req.user!.id,
-      }).catch((error) => {
-        console.error(
-          '[Order Notification] Failed to notify waiter:',
-          error,
-        );
-      });
+      if (status === 'READY') {
+      void notifyOrderReady({ orderNo: updated.orderNo, orderId: updated.id, waiterId: updated.staffId, userId: req.user!.id });
     }
 
     res.json(updated);
@@ -478,7 +466,9 @@ ordersRouter.post('/:id/pay', pos, asyncHandler(async (req, res) => {
     req.body,
   );
 
-  res.json(await payOrder(req.params.id, method, req.user!.id));
+  const paid = await payOrder(req.params.id, method, req.user!.id);
+  void notifyOrderPaid({ orderNo: paid.orderNo, orderId: paid.id, total: paid.total, method, userId: req.user!.id });
+  res.json(paid);
 }));
 
 // Voiding reverses money, so it stays with accounts.
@@ -494,20 +484,7 @@ ordersRouter.post(
     const voided = await voidOrder(req.params.id, reason, req.user!.id);
 
     // Notify management after the void operation succeeds.
-    void notifyRoles(
-      ['ADMIN', 'MANAGER'],
-      {
-        title: 'Order voided',
-        body: `Order ${voided.orderNo} (₦${Number(voided.total).toLocaleString()}) was voided: ${reason}`,
-        category: 'ORDERS',
-        entityType: 'Order',
-        entityId: voided.id,
-        createdByUserId: req.user!.id,
-      },
-      req.user!.id,
-    ).catch((error) => {
-      console.error('[Order Notification] Failed to notify management:', error);
-    });
+      void notifyOrderVoided({ orderNo: voided.orderNo, orderId: voided.id, total: voided.total, reason, userId: req.user!.id });
 
     res.json(voided);
   }),

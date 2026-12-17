@@ -611,7 +611,7 @@ export default function CheckIn() {
           label="Check in from an existing reservation (Optional)"
           hint={
             reservationsLoading
-              ? 'Loading todayâ€™s reservationsâ€¦'
+              ? 'Loading today’s reservations…'
               : eligibleReservations.length
                 ? `${eligibleReservations.length} reservation(s) due for check-in today`
                 : 'No reservations are due for check-in today.'
@@ -629,9 +629,9 @@ export default function CheckIn() {
               <option key={reservation.id} value={reservation.id}>
                 {reservation.guest.firstName}{' '}
                 {reservation.guest.lastName}
-                {' â€” Room '}
+                {' — Room '}
                 {reservation.room.number}
-                {' â€” '}
+                {' — '}
                 {new Date(reservation.arrival).toLocaleDateString()}
                 {' to '}
                 {new Date(reservation.departure).toLocaleDateString()}
@@ -672,11 +672,11 @@ export default function CheckIn() {
                 }}
               >
                 {guest.firstName} {guest.lastName}
-                {' Â· '}
+                {' · '}
                 {guest.phone}
-                {guest.isVip ? ' Â· VIP' : ''}
+                {guest.isVip ? ' · VIP' : ''}
                 {guest.isBlacklisted
-                  ? ' Â· BLACKLISTED'
+                  ? ' · BLACKLISTED'
                   : ''}
               </button>
             ))}
@@ -973,7 +973,7 @@ export default function CheckIn() {
                   Percentage (%)
                 </option>
                 <option value="FIXED">
-                  Fixed amount (â‚¦)
+                  Fixed amount (₦)
                 </option>
               </NativeSelect>
             </Field>
@@ -1194,7 +1194,7 @@ export default function CheckIn() {
             }
           >
             {submit.isPending
-              ? 'Checking inâ€¦'
+              ? 'Checking in…'
               : 'Check in guest'}
           </Button>
         </div>

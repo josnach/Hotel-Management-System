@@ -33,6 +33,9 @@ model User {
   sentFolioDeliveries      FolioDelivery[]
   folioTxs                 FolioTransaction[]
   uploadedGuestDocuments   GuestDocument[]          @relation("GuestDocumentUploader")
+  uploadedPurchaseOrderDocuments PurchaseOrderDocument[] @relation("PurchaseOrderDocumentUploader")
+  receivedPurchaseOrderReceipts  PurchaseOrderReceipt[]   @relation("PurchaseOrderReceiptReceiver")
+  reviewedPurchaseOrders   PurchaseOrder[]          @relation("PurchaseOrderVatReviewer")
   hkAssigned               HousekeepingTask[]       @relation("HkAssigned")
   hkInspected              HousekeepingTask[]       @relation("HkInspected")
   orders                   Order[]
@@ -48,6 +51,7 @@ model User {
   maintenanceAssigned      MaintenanceTicket[]      @relation("MaintenanceAssignee")
   workShiftSchedules       StaffShiftSchedule[]
   workShiftOverrides       StaffShiftDateOverride[]
+  issuedGuestKeyCards      GuestKeyCard[]           @relation("GuestKeyCardIssuer")
 }
 
 model StaffWorkShift {
@@ -357,6 +361,8 @@ model Stay {
   room                         Room              @relation(fields: [roomId], references: [id])
   extensions                   StayExtension[]
   cityLedgerEntries            CityLedgerEntry[]
+  keyCards                     GuestKeyCard[]
+  roomMoves                    StayRoomMove[]
 
   @@index([status, expectedDeparture])
 }
@@ -370,6 +376,39 @@ model StayExtension {
   userId    String?
   createdAt DateTime @default(now())
   stay      Stay     @relation(fields: [stayId], references: [id])
+}
+
+/// One in-stay room change (upgrade / downgrade). Append-only audit trail of the move and its price impact.
+model StayRoomMove {
+  id              String   @id @default(cuid())
+  stayId          String
+  fromRoomId      String
+  toRoomId        String
+  fromRoomNumber  String
+  toRoomNumber    String
+  /// UPGRADE | DOWNGRADE | SAME_RATE
+  direction       String
+  fromRate        Decimal  @db.Decimal(14, 2)
+  toRate          Decimal  @db.Decimal(14, 2)
+  /// Nights that were re-priced (nights already slept stay at the old rate).
+  nightsRepriced  Int
+  /// Remaining-nights price (room + service charge + VAT) before and after the move.
+  oldAmount       Decimal  @db.Decimal(14, 2)
+  newAmount       Decimal  @db.Decimal(14, 2)
+  /// newAmount - oldAmount. Positive = guest is billed more, negative = guest is credited.
+  adjustment      Decimal  @db.Decimal(14, 2)
+  balanceBefore   Decimal  @db.Decimal(14, 2)
+  balanceAfter    Decimal  @db.Decimal(14, 2)
+  /// Payment collected as part of the move, if any.
+  paymentAmount   Decimal  @default(0) @db.Decimal(14, 2)
+  reason          String
+  userId          String?
+  /// Makes a retried request (double-click, flaky network) safe: the same key never posts twice.
+  idempotencyKey  String   @unique
+  createdAt       DateTime @default(now())
+  stay            Stay     @relation(fields: [stayId], references: [id])
+
+  @@index([stayId, createdAt])
 }
 
 model AutoExtensionLog {
@@ -552,7 +591,7 @@ model OrderItem {
   itemId       String
   quantity     Int
   unitPrice    Decimal       @db.Decimal(14, 2)
-  unitCost     Decimal       @default(0) @db.Decimal(14, 2)
+  unitCost     Decimal       @default(0) @db.Decimal(16, 4)
   instructions String?
   item         InventoryItem @relation(fields: [itemId], references: [id])
   order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -595,7 +634,7 @@ model InventoryItem {
   categoryId    String
   salesPointId  String
   sellPrice     Decimal             @db.Decimal(14, 2)
-  costPrice     Decimal             @default(0) @db.Decimal(14, 2)
+  costPrice     Decimal             @default(0) @db.Decimal(16, 4)
   quantity      Decimal             @default(0) @db.Decimal(18, 6)
   minLevel      Decimal             @default(5) @db.Decimal(14, 3)
   isActive      Boolean             @default(true)
@@ -650,7 +689,7 @@ model StockAdjustment {
   // Historical values captured when the adjustment is approved.
   quantityBefore   Decimal? @db.Decimal(18, 6)
   quantityAfter    Decimal? @db.Decimal(18, 6)
-  unitCostSnapshot Decimal? @db.Decimal(14, 2)
+  unitCostSnapshot Decimal? @db.Decimal(16, 4)
   totalValue       Decimal? @db.Decimal(14, 2)
 
   createdAt DateTime  @default(now())
@@ -726,7 +765,7 @@ model StockIssue {
   status       String  @default("COMPLETED")
 
   // Historical valuation captured at the time of issuance.
-  unitCostSnapshot Decimal? @db.Decimal(14, 2)
+  unitCostSnapshot Decimal? @db.Decimal(16, 4)
   totalValue       Decimal? @db.Decimal(14, 2)
 
   createdAt DateTime @default(now())
@@ -1024,8 +1063,18 @@ model PurchaseOrder {
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @default(now()) @updatedAt
   receivedAt       DateTime?
+  vatTreatment     PurchaseVatTreatment @default(PENDING_REVIEW)
+  vatInvoiceNumber String?
+  vatInvoiceDate   DateTime?
+  vatSupplierTin   String?
+  vatReviewedById  String?
+  vatReviewedAt    DateTime?
+  vatReviewNote    String?
   supplier         Supplier            @relation(fields: [supplierId], references: [id])
   items            PurchaseOrderItem[]
+  documents        PurchaseOrderDocument[]
+  receipts         PurchaseOrderReceipt[]
+  vatReviewedBy    User?               @relation("PurchaseOrderVatReviewer", fields: [vatReviewedById], references: [id], onDelete: SetNull)
 
   @@index([status, orderDate])
 }
@@ -1039,8 +1088,57 @@ model PurchaseOrderItem {
   description String?
   item        InventoryItem @relation(fields: [itemId], references: [id])
   po          PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  receiptItems PurchaseOrderReceiptItem[]
 }
 
+model PurchaseOrderReceipt {
+  id           String   @id @default(cuid())
+  poId         String
+  receivedById String?
+  receivedAt   DateTime @default(now())
+  paid         Boolean  @default(false)
+  notes        String?
+
+  po         PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  receivedBy User?         @relation("PurchaseOrderReceiptReceiver", fields: [receivedById], references: [id], onDelete: SetNull)
+  items      PurchaseOrderReceiptItem[]
+
+  @@index([poId, receivedAt])
+  @@index([receivedById])
+}
+
+model PurchaseOrderReceiptItem {
+  id                  String  @id @default(cuid())
+  receiptId           String
+  purchaseOrderItemId String
+  receivedQuantity    Decimal @db.Decimal(14, 3)
+  baseValue           Decimal @default(0) @db.Decimal(14, 2)
+  vatAmount           Decimal @default(0) @db.Decimal(14, 2)
+  unitCostSnapshot    Decimal @default(0) @db.Decimal(16, 4)
+  notes               String?
+
+  receipt           PurchaseOrderReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  purchaseOrderItem PurchaseOrderItem    @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Cascade)
+
+  @@index([receiptId])
+  @@index([purchaseOrderItemId])
+}
+
+model PurchaseOrderDocument {
+  id           String        @id @default(cuid())
+  poId         String
+  storageKey   String        @unique
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  uploadedById String?
+  createdAt    DateTime      @default(now())
+
+  po         PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  uploadedBy User?         @relation("PurchaseOrderDocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([poId, createdAt])
+}
 model Employee {
   id                 String  @id @default(cuid())
   fullName           String
@@ -1116,10 +1214,13 @@ model PayrollPeriod {
   trackLeave     Boolean             @default(false)
   status         PayrollStatus       @default(DRAFT)
   createdAt      DateTime            @default(now())
+  createdById    String?
+  approvedById   String?
   approvedAt     DateTime?
   /// The rates and tax bands used for this run, kept so an old payslip can always be explained.
   configSnapshot Json?
   paidAt         DateTime?
+  paidById       String?
   remittances    PayrollRemittance[]
   payslips       Payslip[]
 }
@@ -1174,6 +1275,7 @@ model PayrollRemittance {
   period    PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
 
   @@index([periodId])
+  @@unique([periodId, kind])
 }
 
 /// One cashier's cash drawer for one shift. Closing compares declared cash with what the books say was collected.
@@ -1600,6 +1702,29 @@ model PaymentVoucherItem {
   @@index([voucherId])
 }
 
+model GuestKeyCard {
+  id             String             @id @default(cuid())
+  stayId         String
+  cardSerial     String             @unique
+  roomNumber     String
+  checkInAt      DateTime
+  checkoutAt     DateTime
+  copyMode       Boolean            @default(true)
+  sdkFlags       Int                @default(8)
+  status         GuestKeyCardStatus @default(ACTIVE)
+  verified       Boolean            @default(false)
+  issuedByUserId String
+  issuedAt       DateTime           @default(now())
+  verifiedAt     DateTime?
+
+  stay     Stay @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  issuedBy User @relation("GuestKeyCardIssuer", fields: [issuedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([stayId, issuedAt])
+  @@index([issuedByUserId, issuedAt])
+  @@index([status])
+}
+
 enum UserRole {
   ADMIN
   MANAGER
@@ -1726,8 +1851,15 @@ enum POStatus {
   DRAFT
   PENDING
   APPROVED
+  PARTIALLY_RECEIVED
   RECEIVED
   CANCELLED
+}
+
+enum PurchaseVatTreatment {
+  PENDING_REVIEW
+  RECOVERABLE
+  NON_RECOVERABLE
 }
 
 enum PayrollStatus {
@@ -1966,4 +2098,9 @@ enum EventType {
   SEMINAR
   BANQUET
   OTHER
+}
+
+enum GuestKeyCardStatus {
+  ACTIVE
+  REVOKED
 }

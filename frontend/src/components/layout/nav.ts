@@ -1,4 +1,4 @@
-import { BarChart3, Bell, Coins, FileText, Boxes, Building2, CalendarDays, Landmark, MessagesSquare, ShieldAlert, ShoppingCart, type LucideIcon } from 'lucide-react';
+import { BarChart3, Coins, FileText, Boxes, Building2, CalendarDays, Landmark, MessagesSquare, ShieldAlert, ShoppingCart, type LucideIcon } from 'lucide-react';
 
 export interface NavLeaf { label: string; to: string; badge?: 'unpaid' }
 export interface NavGroup { label: string; children: NavLeaf[] }
@@ -95,6 +95,7 @@ export const NAV: NavSection[] = [
           { label: 'Stock Issues', to: '/stores/issues' },
           { label: 'Store Stock Position', to: '/stores/stock-position' },
           { label: 'Stock Transfers', to: '/stores/transfers' },
+          { label: 'Purchase Order Receiving', to: '/stores/purchase-order-receiving' },
         ],
       },
       {
@@ -215,11 +216,6 @@ export const NAV: NavSection[] = [
       { label: 'WhatsApp Messages', to: '/messages' },
       { label: 'Work Schedules', to: '/work-schedules'},
     ],
-  },
-  {
-    label: 'Notifications',
-    icon: Bell,
-    items: [{ label: 'Staff Notifications', to: '/staff-notifications' }],
   },
 
   { label: 'Staff Chat', icon: MessagesSquare, items: [{ label: 'Staff Chat', to: '/staff-chat' }] },

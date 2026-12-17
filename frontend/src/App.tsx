@@ -9,6 +9,8 @@ import { Loading } from '@/components/common';
 import { useAuth } from '@/lib/auth';
 import { canAccessPath } from '@/lib/permissions';
 
+
+
 // Lazy-load default page exports.
 const Login = lazy(() => import('@/pages/Login'));
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
@@ -19,6 +21,7 @@ const RoomTypes = lazy(() => import('@/pages/RoomTypes'));
 const CheckIn = lazy(() => import('@/pages/CheckIn'));
 const Guests = lazy(() => import('@/pages/Guests'));
 const Folios = lazy(() => import('@/pages/Folios'));
+const FolioRegistrationCard = lazy(() => import('@/pages/FolioRegistrationCard'));
 const POS = lazy(() => import('@/pages/POS'));
 const Credit = lazy(() => import('@/pages/Credit'));
 const Orders = lazy(() => import('@/pages/Orders'));
@@ -241,6 +244,7 @@ const CityLedgerPage = lazy(() => import('@/pages/CityLedger'));
 const CityLedgerCreate = lazy(() => import('@/pages/CityLedgerCreate'));
 const PurchaseOrders = lazy(() => import('@/pages/PurchaseOrderList'));
 const PurchaseOrderCreate = lazy(() => import('@/pages/PurchaseOrderCreate'));
+const PurchaseOrderReceiving = lazy(() => import('@/pages/PurchaseOrderReceiving'));
 const PaymentVouchers = lazy(() => import('@/pages/PaymentVouchers'));
 const PaymentVoucherCreate = lazy(() => import('@/pages/PaymentVoucherCreate'));
 const Suppliers = lazy(() => import('@/pages/Suppliers'));
@@ -275,6 +279,7 @@ const SecurityLogs = lazyNamed(() => import('@/pages/security/SecurityPages'), '
 const Shifts = lazyNamed(() => import('@/pages/Reports'), 'Shifts');
 const ReportsDashboard = lazy(() => import('@/pages/reports/ReportsDashboard'));
 const PaymentsShiftReport = lazy(() => import('@/pages/reports/PaymentsShiftReport'));
+const FnbReport = lazy(() => import('@/pages/reports/FnbReport'));
 const DailyFinancialReport = lazyNamed(() => import('@/pages/reports/FinancialReports'), 'DailyFinancialReport');
 const RevenueDepartmentReport = lazyNamed(() => import('@/pages/reports/FinancialReports'), 'RevenueDepartmentReport');
 const OccupancyStatisticsReport = lazyNamed(() => import('@/pages/reports/FinancialReports'), 'OccupancyStatisticsReport');
@@ -284,6 +289,7 @@ const ArrivalDepartureReport = lazyNamed(() => import('@/pages/reports/Operation
 const RoomTypePerformanceReport = lazyNamed(() => import('@/pages/reports/OperationsReports'), 'RoomTypePerformanceReport');
 const GuestMovementReport = lazyNamed(() => import('@/pages/reports/OperationsReports'), 'GuestMovementReport');
 const HousekeepingStatusReport = lazyNamed(() => import('@/pages/reports/OperationsReports'), 'HousekeepingStatusReport');
+
 
 // Miscellaneous pages.
 const Misc = {
@@ -411,6 +417,7 @@ export default function App() {
 <Route path="staff/:id" element={<StaffDetail />} />
 <Route path="folios" element={<Folios />} />
 <Route path="folios/:id/print-preview" element={<FolioPrintPreview />}/>
+<Route path="folios/:id/registration-card" element={<FolioRegistrationCard />} />
 <Route path="folios/:id" element={<FolioDetail />} />
 <Route path="pos" element={<POS />} />
  <Route path="sales-points" element={<SalesPoints />} />
@@ -457,6 +464,7 @@ export default function App() {
 <Route path="stores/issues/:id" element={<Misc.StockIssueView />} />
 <Route path="stores/issues/:id/print" element={<Misc.StockIssuePrint />} />
           <Route path="stores/stock-position" element={<StockPosition scope="stores" />} />
+          <Route path="stores/purchase-order-receiving" element={<PurchaseOrderReceiving />} />
           <Route path="stores/transfers" element={<Misc.StockTransfers />} />
 
           <Route path="orders" element={<Orders />} />
@@ -511,6 +519,7 @@ export default function App() {
 <Route path="reports/payments-shift" element={<PaymentsShiftReport />} />
 <Route path="reports/daily-financial" element={<DailyFinancialReport />} />
 <Route path="reports/revenue-department" element={<RevenueDepartmentReport />} />
+<Route path="reports/fnb" element={<FnbReport />} />
 <Route path="reports/occupancy-statistics" element={<OccupancyStatisticsReport />} />
 <Route path="reports/room-status-dashboard" element={<RoomStatusDashboard />} />
 <Route path="reports/arrival-departure" element={<ArrivalDepartureReport />} />

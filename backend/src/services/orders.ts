@@ -14,7 +14,7 @@ import {
 import { cashAccountFor, postFolioCharge } from './folio';
 import { audit } from '../lib/audit';
 import { checkCredit } from './receivables';
-import { notifyRoles } from './staffNotifications';
+import { notifyOrderPlaced, notifyUnpaidOrder, checkLowStockForReference } from './notificationEvents';
 
 export interface OrderInput {
   customerType: CustomerType;
@@ -278,13 +278,14 @@ const lines = input.items.map((li) => {
     });
   }
 
-  cost = cost.plus(unitCost.times(li.quantity));
+  const costSnapshot = unitCost.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+  cost = cost.plus(costSnapshot.times(li.quantity));
 
   return {
     it,
     li,
     sellPrice,
-    unitCost: unitCost.toDecimalPlaces(2),
+    unitCost: costSnapshot,
   };
 });
 
@@ -553,6 +554,7 @@ const paymentStatus =
       }
 
       // Record the cost of goods sold and inventory reduction.
+      const cogsAmount = cost.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
       await postJournal(tx, {
         description: `Cost of goods sold ${orderNo}`,
         reference,
@@ -560,11 +562,11 @@ const paymentStatus =
         lines: [
           {
             code: ACC.COGS,
-            debit: cost,
+            debit: cogsAmount,
           },
           {
             code: ACC.INVENTORY,
-            credit: cost,
+            credit: cogsAmount,
           },
         ],
       });
@@ -583,18 +585,20 @@ const paymentStatus =
     select: { name: true },
   });
 
-  void notifyRoles(
-    ['CHEF'],
-    {
-      title: 'New order',
-      body: `Order ${created.orderNo} was placed at ${salesPoint?.name ?? 'a sales point'}.`,
-      category: 'ORDERS',
-      entityType: 'Order',
-      entityId: created.id,
-      createdByUserId: staffId,
-    },
-    staffId,
-  );
+  void notifyOrderPlaced({
+    orderNo: created.orderNo,
+    orderId: created.id,
+    salesPointName: salesPoint?.name,
+    userId: staffId,
+  });
+
+  const onCredit =
+    !input.isComplimentary &&
+    (input.payLater || input.isStaffCredit ||
+      input.paymentMethod === 'CITY_LEDGER' || input.paymentMethod === 'STAFF_CREDIT');
+  if (onCredit) void notifyUnpaidOrder({ orderNo: created.orderNo, orderId: created.id, total: created.total, userId: staffId });
+
+  void checkLowStockForReference(created.orderNo);
 
   return created;
   } catch (error) {

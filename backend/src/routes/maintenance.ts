@@ -13,6 +13,7 @@ import { HttpError, asyncHandler, parse } from '../lib/http';
 import { audit as writeAudit } from '../lib/audit';
 import { requireRole } from '../middleware/auth';
 import { syncMaintenanceRooms } from './rooms';
+import { notifyRoomFaulty, notifyRoomRepaired } from '../services/notificationEvents';
 
 export const maintenanceRouter = Router();
 // Authentication is applied once in app.ts via api.use(authenticate).
@@ -160,15 +161,22 @@ const mapSchedule = (s: ScheduleRow) => ({
 const log = (req: Request, action: string, entityId: string, meta?: Prisma.InputJsonValue) =>
   writeAudit(prisma, { userId: req.user!.id, action, entity: 'Maintenance', entityId, meta });
 
-/** Give a room back to the hotel once its last active ticket is closed. Only acts on rooms already in MAINTENANCE. */
-async function releaseRoomIfClear(roomId: string | null) {
-  if (!roomId) return;
+/**
+ * Give a room back to the hotel once its last active ticket is closed.
+ * Only acts on rooms already in MAINTENANCE.
+ * Returns true if the room was actually released.
+ */
+async function releaseRoomIfClear(roomId: string | null): Promise<boolean> {
+  if (!roomId) return false;
   const stillActive = await prisma.maintenanceTicket.count({
     where: { roomId, status: { in: ACTIVE } },
   });
-  if (!stillActive) {
-    await prisma.room.updateMany({ where: { id: roomId, status: 'MAINTENANCE' }, data: { status: 'AVAILABLE' } });
-  }
+  if (stillActive) return false;
+  const { count } = await prisma.room.updateMany({
+    where: { id: roomId, status: 'MAINTENANCE' },
+    data: { status: 'AVAILABLE' },
+  });
+  return count > 0;
 }
 
 /* ───────────── GET /maintenance/dashboard ───────────── */
@@ -316,6 +324,15 @@ maintenanceRouter.post(
       roomId: body.roomId,
     });
 
+    // Fire-and-forget notification.
+    void notifyRoomFaulty({
+      roomNumber: created.room?.number ?? '-',
+      title: created.title,
+      priority: created.priority,
+      ticketId: created.id,
+      userId: req.user!.id,
+    });
+
     res.status(201).json(mapTicket(created));
   }),
 );
@@ -390,9 +407,21 @@ maintenanceRouter.patch(
       select: ticketSelect,
     });
 
-    if (data.status === 'RESOLVED' || data.status === 'CANCELLED') await releaseRoomIfClear(existing.roomId);
+    let released = false;
+    if (data.status === 'RESOLVED' || data.status === 'CANCELLED') {
+      released = await releaseRoomIfClear(existing.roomId);
+    }
 
     await log(req, 'MAINTENANCE_REQUEST_UPDATED', existing.id, body as Prisma.InputJsonValue);
+
+    // Only announce "repaired" when the room has actually been given back.
+    if (data.status === 'RESOLVED' && released && updated.room) {
+      void notifyRoomRepaired({
+        roomNumber: updated.room.number,
+        roomId: updated.room.id,
+        userId: req.user!.id,
+      });
+    }
 
     res.json(mapTicket(updated));
   }),

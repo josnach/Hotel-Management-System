@@ -7,6 +7,7 @@ const prisma = new PrismaClient();
 const ACCOUNTS: [string, string, AccountType, string, boolean][] = [
   ['110000', 'Cash on Hand', 'ASSET', 'Current Assets', true],
   ['120000', 'Bank Accounts', 'ASSET', 'Current Assets', true],
+  ['130000', 'Input VAT Receivable', 'ASSET', 'Tax Receivables', true],
   ['140000', 'Accounts Receivable', 'ASSET', 'Receivables', true],
   ['141000', 'City Ledger Receivable', 'ASSET', 'Receivables', true],
   ['142000', 'Event Receivables', 'ASSET', 'Receivables', true],
@@ -20,6 +21,7 @@ const ACCOUNTS: [string, string, AccountType, string, boolean][] = [
   ['242000', 'Pension Payable', 'LIABILITY', 'Payables', true],
   ['243000', 'NHF Payable', 'LIABILITY', 'Payables', true],
   ['244000', 'NSITF and ITF Payable', 'LIABILITY', 'Payables', true],
+  ['245000', 'Trade Payables', 'LIABILITY', 'Payables', true],
   ['310000', "Owner's Equity", 'EQUITY', 'Equity', true],
   ['400000', 'Room Revenue', 'REVENUE', 'Rooms', true],
   ['410000', 'Food & Beverage Revenue', 'REVENUE', 'F&B', true],
