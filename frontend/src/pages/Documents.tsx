@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { tokenStore } from '@/lib/api';
+import { apiUrl, tokenStore } from '@/lib/api';
 
 type DocumentCategory =
   | 'GUEST_ID'
@@ -65,7 +65,7 @@ async function request<T>(
 ): Promise<T> {
   const token = tokenStore.get();
 
-  const response = await fetch(url, {
+  const response = await fetch(apiUrl(url), {
     ...init,
     headers: {
       ...(init.body instanceof FormData
@@ -313,7 +313,7 @@ export default function Documents() {
     try {
       const token = tokenStore.get();
       const response = await fetch(
-        `/api/documents/${encodeURIComponent(item.id)}/download`,
+        apiUrl(`/api/documents/${encodeURIComponent(item.id)}/download`),
         { headers: token ? { Authorization: `Bearer ${token}` } : {} },
       );
 

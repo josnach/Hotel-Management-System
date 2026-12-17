@@ -1,6 +1,6 @@
 
 import { useEffect, useRef, useState } from 'react';
-import { tokenStore } from '@/lib/api';
+import { tokenStore, websocketUrl } from '@/lib/api';
 
 export type LiveStaffNotification = {
   id: string;
@@ -53,15 +53,7 @@ export function useStaffNotificationsSocket(
 
       setStatus('connecting');
 
-    const protocol =
-  window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-
-const backendHost =
-  window.location.hostname === 'localhost'
-    ? 'localhost:4000'
-    : `${window.location.hostname}:4000`;
-
-const socketUrl = `${protocol}//${backendHost}/ws`;
+    const socketUrl = websocketUrl('/ws');
 
       console.info('[Staff WS] Connecting:', socketUrl);
 

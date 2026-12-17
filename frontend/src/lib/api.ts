@@ -1,4 +1,32 @@
-const BASE = '/api';
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
+
+export const API_BASE_URL = (configuredApiUrl || '/api').replace(/\/+$/, '');
+
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+
+  if (/^\/api(?:\/|$)/.test(normalizedPath)) {
+    const origin = API_BASE_URL.replace(/\/api\/?$/, '');
+    return `${origin}${normalizedPath}`;
+  }
+
+  return `${API_BASE_URL}${normalizedPath}`;
+}
+
+export function websocketUrl(path: string): string {
+  const apiRoot = new URL(API_BASE_URL, window.location.origin);
+
+  apiRoot.pathname =
+    apiRoot.pathname.replace(/\/api\/?$/, '') || '/';
+
+  const socketUrl = new URL(path, apiRoot);
+  socketUrl.protocol =
+    socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+
+  return socketUrl.toString();
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -26,7 +54,7 @@ async function request<T>(
       ).toString()
     : '';
 
-  const res = await fetch(`${BASE}${path}${qs}`, {
+  const res = await fetch(`${apiUrl(path)}${qs}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
@@ -56,7 +84,7 @@ async function request<T>(
 
 /** Fetch a file (e.g. a PDF) with the auth header and return it as a Blob. */
 async function blob(path: string): Promise<Blob> {
-  const res = await fetch(`${BASE}${path}`, { headers: tokenStore.get() ? { Authorization: `Bearer ${tokenStore.get()}` } : {} });
+  const res = await fetch(`${apiUrl(path)}`, { headers: tokenStore.get() ? { Authorization: `Bearer ${tokenStore.get()}` } : {} });
   if (res.status === 401) { tokenStore.clear(); window.location.href = '/login'; }
   if (!res.ok) { const d = await res.json().catch(() => ({})); throw new ApiError(res.status, d.message ?? 'Download failed'); }
   return res.blob();
@@ -90,7 +118,7 @@ export const api = {
   /** Upload multipart form data without forcing a JSON Content-Type. */
   upload: async <T = any>(p: string, form: FormData): Promise<T> => {
     const token = tokenStore.get();
-    const res = await fetch(`${BASE}${p}`, {
+    const res = await fetch(`${apiUrl(p)}`, {
       method: 'POST',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: form,
@@ -113,7 +141,7 @@ export const api = {
   /** Download an authenticated file and save it using the supplied filename. */
   download: async (p: string, filename: string): Promise<void> => {
     const token = tokenStore.get();
-    const res = await fetch(`${BASE}${p}`, {
+    const res = await fetch(`${apiUrl(p)}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
 

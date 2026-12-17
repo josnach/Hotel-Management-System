@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Circle, LoaderCircle, MessageCircle, Plus, Send, Users, X } from 'lucide-react';
-import { api, tokenStore } from '@/lib/api';
+import { api, tokenStore, websocketUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { PageHeader } from '@/components/common';
 
@@ -97,8 +97,7 @@ export default function StaffChat() {
       if (stopped) return;
       const token = tokenStore.get();
       if (!token) return;
-     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-const socketUrl = `${protocol}//${window.location.host}/ws/chat`;
+     const socketUrl = websocketUrl('/ws/chat');
 
 socket = new WebSocket(socketUrl);
       socket.onopen = () => socket?.send(JSON.stringify({ type: 'auth', token }));

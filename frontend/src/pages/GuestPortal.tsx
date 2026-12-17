@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { apiUrl } from '@/lib/api';
 
-const API = '/api/portal';
+const API = apiUrl('/api/portal');
 const naira = (v: number) => '₦' + Math.round(v).toLocaleString('en-NG');
 const KINDS: [string, string][] = [['CLEAN_ROOM', 'Clean my room'], ['TOWELS', 'Extra towels'], ['TOILETRIES', 'Toiletries'], ['MAINTENANCE', 'Report a problem'], ['LATE_CHECKOUT', 'Late checkout'], ['OTHER', 'Something else']];
 const STATUS: Record<string, string> = { NEW: 'Waiting for the front desk', ACCEPTED: 'On its way', DONE: 'Done', DECLINED: 'Declined', CANCELLED: 'Cancelled' };
